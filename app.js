@@ -381,7 +381,8 @@ class ThumbSyncApp {
     try {
       const saved = JSON.parse(localStorage.getItem('thumbsync_emerson_accounts') || '[]');
       const lower = email.toLowerCase().trim();
-      if (!saved.includes(lower)) {
+      const isAdminEmail = ADMIN_EMAILS.map(e => e.toLowerCase()).includes(lower);
+      if (!isAdminEmail && !saved.includes(lower)) {
         saved.push(lower);
         localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(saved));
       }
@@ -775,6 +776,36 @@ class ThumbSyncApp {
         this.state.listFileId = newFileId;
         this.state.listContent = DEFAULT_LIST_CONTENT;
         this.addLog(`Arquivo padrão '${this.config.listFileName}' criado.`);
+      }
+
+      // Sincronizar Mapeamento de Contas do Perfil Emerson (emerson_accounts.json)
+      const emersonAccountsFile = allFiles.find(f => f.name.toLowerCase() === 'emerson_accounts.json');
+      let driveEmersonAccounts = [];
+      if (emersonAccountsFile) {
+        try {
+          const content = await driveClient.downloadTextFile(emersonAccountsFile.id);
+          const parsed = JSON.parse(content);
+          if (Array.isArray(parsed)) driveEmersonAccounts = parsed;
+        } catch (e) {
+          console.warn("Aviso ao ler emerson_accounts.json do Drive:", e);
+        }
+      }
+
+      const currentEmail = (this.getUserEmail()).toLowerCase().trim();
+      if (currentEmail && !ADMIN_EMAILS.map(e => e.toLowerCase()).includes(currentEmail)) {
+        this.registerEmersonAccount(currentEmail);
+      }
+
+      const localEmersonAccounts = this.getEmersonAccounts();
+      const combinedAccounts = Array.from(new Set([...localEmersonAccounts, ...driveEmersonAccounts].map(a => a.toLowerCase().trim()))).filter(Boolean);
+      localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combinedAccounts));
+
+      if (combinedAccounts.length > driveEmersonAccounts.length || !emersonAccountsFile) {
+        try {
+          await driveClient.saveTextFile('emerson_accounts.json', JSON.stringify(combinedAccounts, null, 2), folderId);
+        } catch (e) {
+          console.warn("Não foi possível salvar emerson_accounts.json no Drive:", e);
+        }
       }
 
       this.saveStateToStorage();
@@ -2525,12 +2556,12 @@ class ThumbSyncApp {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                 </svg>
               `)}
-              ${this.renderNavItem('settings', 'Configurações', `
+              ${this.isAdmin() ? this.renderNavItem('settings', 'Configurações', `
                 <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0" />
                 </svg>
-              `)}
+              `) : ''}
             </nav>
 
             <!-- Previsão de Conclusão / Barra de Progresso Widget -->
@@ -2668,11 +2699,11 @@ class ThumbSyncApp {
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
             </svg>
           `)}
-          ${this.renderMobileNavItem('settings', 'Ajustes', `
+          ${this.isAdmin() ? this.renderMobileNavItem('settings', 'Ajustes', `
             <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
             </svg>
-          `)}
+          `) : ''}
         </nav>
       </div>
 
@@ -2847,6 +2878,16 @@ class ThumbSyncApp {
     }
   }
 
+  setActiveTab(tab) {
+    if (tab === 'settings' && !this.isAdmin()) {
+      this.state.activeTab = 'catalog';
+      this.render();
+      return;
+    }
+    this.state.activeTab = tab;
+    this.render();
+  }
+
   renderNavItem(tab, label, iconHtml, badgeHtml = '') {
     const isActive = this.state.activeTab === tab;
     return `
@@ -2873,6 +2914,10 @@ class ThumbSyncApp {
   renderActiveTab() {
     const contentFrame = document.getElementById('tab-content');
     if (!contentFrame) return;
+
+    if (this.state.activeTab === 'settings' && !this.isAdmin()) {
+      this.state.activeTab = 'catalog';
+    }
 
     const loader = document.getElementById('gdrive-loader');
     if (loader) {
