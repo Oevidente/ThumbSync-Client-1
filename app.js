@@ -3620,12 +3620,13 @@ class ThumbSyncApp {
   renderSettings(container) {
     const profile = this.getProfile();
     const emersonAccounts = this.getEmersonAccounts();
+    const isAdmin = this.isAdmin();
 
     container.innerHTML = `
       <div class="space-y-6 text-left select-none max-w-2xl">
         <div class="pb-2 border-b border-white/[0.05]">
-          <h1 class="text-2xl font-black text-white tracking-tight">Conexão & Perfis</h1>
-          <p class="text-zinc-500 text-xs mt-0.5">Gerencie sua conta do Google, identifique seu perfil de acesso e veja as permissões atribuídas.</p>
+          <h1 class="text-2xl font-black text-white tracking-tight">Conexão com a Nuvem</h1>
+          <p class="text-zinc-500 text-xs mt-0.5">Gerencie sua sincronização com o Google Drive e o acesso ao seu catálogo.</p>
         </div>
 
         <div class="space-y-6">
@@ -3680,71 +3681,73 @@ class ThumbSyncApp {
             `}
           </div>
 
-          <!-- Gestão de Perfis Card -->
-          <div class="rounded-3xl bg-white/[0.015] border border-white/[0.05] p-6 space-y-5">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-3">
-                <div class="w-9 h-9 rounded-xl bg-purple-600/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shadow-sm">
-                  <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-                  </svg>
-                </div>
-                <div>
-                  <h3 class="text-xs font-black text-white">Perfis de Acesso</h3>
-                  <p class="text-[10px] text-zinc-500 font-semibold">Mapeamento de Contas e Permissões</p>
-                </div>
-              </div>
-              <span class="text-[10px] font-black px-2.5 py-1 rounded-full border ${profile.badgeColor}">
-                ${profile.isAdmin ? '👑 André Luiz (Admin)' : '👤 Emerson (Usuário)'}
-              </span>
-            </div>
-
-            <!-- Perfil Administrador -->
-            <div class="bg-neutral-900/60 border border-amber-500/20 rounded-2xl p-4 space-y-2">
+          <!-- Gestão de Perfis Card (RESTRITO AO ADMINISTRADOR) -->
+          ${isAdmin ? `
+            <div class="rounded-3xl bg-white/[0.015] border border-white/[0.05] p-6 space-y-5">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-black text-amber-300 flex items-center gap-1.5">
-                  👑 Perfil Administrador: André Luiz
-                </span>
-                <span class="text-[9px] bg-amber-500/20 text-amber-300 font-bold px-2 py-0.5 rounded-md">Administrador</span>
-              </div>
-              <p class="text-[11px] text-zinc-400 font-medium leading-relaxed">
-                Possui acesso a todas as funcionalidades do sistema e ao <strong class="text-amber-200 font-bold">Botão exclusivo de Link Direto para Busca de Imagens no Google</strong> na lista de jogos.
-              </p>
-              <div class="pt-2 border-t border-white/5 space-y-1">
-                <span class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider block">Contas Google Atreladas ao Administrador:</span>
-                <div class="flex flex-wrap gap-1.5">
-                  ${ADMIN_EMAILS.map(email => `
-                    <span class="text-[10px] font-mono bg-white/5 text-zinc-300 border border-white/10 px-2 py-0.5 rounded-lg ${profile.email && profile.email.toLowerCase() === email.toLowerCase() ? 'border-amber-500/50 text-amber-300 font-bold bg-amber-500/10' : ''}">${email}</span>
-                  `).join('')}
+                <div class="flex items-center gap-3">
+                  <div class="w-9 h-9 rounded-xl bg-purple-600/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shadow-sm">
+                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                    </svg>
+                  </div>
+                  <div>
+                    <h3 class="text-xs font-black text-white">Painel de Perfis e Permissões (Administrador)</h3>
+                    <p class="text-[10px] text-zinc-500 font-semibold">Mapeamento confidencial de contas autorizadas</p>
+                  </div>
                 </div>
-              </div>
-            </div>
-
-            <!-- Perfil Usuário Comum -->
-            <div class="bg-neutral-900/60 border border-blue-500/20 rounded-2xl p-4 space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-black text-blue-300 flex items-center gap-1.5">
-                  👤 Perfil Usuário Comum: Emerson
+                <span class="text-[10px] font-black px-2.5 py-1 rounded-full border ${profile.badgeColor}">
+                  👑 André Luiz (Admin)
                 </span>
-                <span class="text-[9px] bg-blue-500/20 text-blue-300 font-bold px-2 py-0.5 rounded-md">Usuário Padrão</span>
               </div>
-              <p class="text-[11px] text-zinc-400 font-medium leading-relaxed">
-                Acesso standard de organização: visualização do catálogo, adição/edição de jogos, envio de miniaturas e controle de prioridades.
-              </p>
-              <div class="pt-2 border-t border-white/5 space-y-1">
-                <span class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider block">Contas Google Registradas sob este Perfil:</span>
-                ${emersonAccounts.length > 0 ? `
+
+              <!-- Perfil Administrador -->
+              <div class="bg-neutral-900/60 border border-amber-500/20 rounded-2xl p-4 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                    👑 Perfil Administrador: André Luiz
+                  </span>
+                  <span class="text-[9px] bg-amber-500/20 text-amber-300 font-bold px-2 py-0.5 rounded-md">Administrador</span>
+                </div>
+                <p class="text-[11px] text-zinc-400 font-medium leading-relaxed">
+                  Possui acesso total ao sistema e ao <strong class="text-amber-200 font-bold">Botão exclusivo de Link Direto para Busca de Imagens no Google</strong> na lista de jogos.
+                </p>
+                <div class="pt-2 border-t border-white/5 space-y-1">
+                  <span class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider block">Contas Google Atreladas ao Administrador:</span>
                   <div class="flex flex-wrap gap-1.5">
-                    ${emersonAccounts.map(email => `
-                      <span class="text-[10px] font-mono bg-white/5 text-zinc-300 border border-white/10 px-2 py-0.5 rounded-lg ${profile.email && profile.email.toLowerCase() === email.toLowerCase() ? 'border-blue-500/50 text-blue-300 font-bold bg-blue-500/10' : ''}">${email}</span>
+                    ${ADMIN_EMAILS.map(email => `
+                      <span class="text-[10px] font-mono bg-white/5 text-zinc-300 border border-white/10 px-2 py-0.5 rounded-lg ${profile.email && profile.email.toLowerCase() === email.toLowerCase() ? 'border-amber-500/50 text-amber-300 font-bold bg-amber-500/10' : ''}">${email}</span>
                     `).join('')}
                   </div>
-                ` : `
-                  <p class="text-[10px] text-zinc-500 italic">Qualquer conta Google conectada que não pertença à lista de administradores é automaticamente vinculada ao perfil de Emerson.</p>
-                `}
+                </div>
+              </div>
+
+              <!-- Perfil Usuário Comum -->
+              <div class="bg-neutral-900/60 border border-blue-500/20 rounded-2xl p-4 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-black text-blue-300 flex items-center gap-1.5">
+                    👤 Perfil Usuário Comum: Emerson
+                  </span>
+                  <span class="text-[9px] bg-blue-500/20 text-blue-300 font-bold px-2 py-0.5 rounded-md">Usuário Padrão</span>
+                </div>
+                <p class="text-[11px] text-zinc-400 font-medium leading-relaxed">
+                  Acesso standard de organização: visualização do catálogo, adição/edição de jogos, envio de miniaturas e controle de prioridades.
+                </p>
+                <div class="pt-2 border-t border-white/5 space-y-1">
+                  <span class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider block">Contas Google Registradas sob este Perfil:</span>
+                  ${emersonAccounts.length > 0 ? `
+                    <div class="flex flex-wrap gap-1.5">
+                      ${emersonAccounts.map(email => `
+                        <span class="text-[10px] font-mono bg-white/5 text-zinc-300 border border-white/10 px-2 py-0.5 rounded-lg ${profile.email && profile.email.toLowerCase() === email.toLowerCase() ? 'border-blue-500/50 text-blue-300 font-bold bg-blue-500/10' : ''}">${email}</span>
+                      `).join('')}
+                    </div>
+                  ` : `
+                    <p class="text-[10px] text-zinc-500 italic">Contas adicionais conectadas ao sistema são mapeadas automaticamente para este perfil.</p>
+                  `}
+                </div>
               </div>
             </div>
-          </div>
+          ` : ''}
         </div>
       </div>
     `;
