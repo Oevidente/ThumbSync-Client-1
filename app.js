@@ -356,19 +356,40 @@ class ThumbSyncApp {
       this.render();
     });
 
-    // Auto-sincronização periódica em segundo plano (a cada 10s) para manter clientes atualizados
-    setInterval(() => {
-      this.syncOnlyListSilent();
-    }, 10000);
+    // Smart Sync Strategy: Sincronização inteligente sem estourar cotas da API do Google Drive
+    this.startSmartSync();
+  }
 
-    // Auto-sincronização quando o usuário foca na janela/aba
-    window.addEventListener('focus', () => {
-      this.syncOnlyListSilent();
-    });
+  /**
+   * Inicializa a estratégia de Smart Sync:
+   * - 3.5 segundos quando o usuário está ativamente na aba
+   * - 15 segundos em segundo plano (aba inativa)
+   * - Sincronização imediata ao focar ou alterar visibilidade
+   */
+  startSmartSync() {
+    let syncInterval = null;
+
+    const runSyncLoop = () => {
+      if (syncInterval) clearInterval(syncInterval);
+      const isVisible = document.visibilityState === 'visible';
+      const frequency = isVisible ? 3500 : 15000;
+
+      syncInterval = setInterval(() => {
+        this.syncSilent();
+      }, frequency);
+    };
+
+    runSyncLoop();
+
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        this.syncOnlyListSilent();
+        this.syncSilent();
       }
+      runSyncLoop();
+    });
+
+    window.addEventListener('focus', () => {
+      this.syncSilent();
     });
   }
 
@@ -921,29 +942,101 @@ class ThumbSyncApp {
    * Sincronização silenciosa em segundo plano para detectar e refletir alterações concorrentes.
    */
   async syncOnlyListSilent() {
-    if (!driveClient.isAuthenticated() || this.state.isLoading) return;
+    return this.syncSilent();
+  }
+
+  /**
+   * Sincronização silenciosa em segundo plano (Drive files + lista.txt)
+   * Atualiza a lista.txt e os status de miniaturas (.webp) no Drive em tempo real sem travar a interface.
+   */
+  async syncSilent() {
+    if (!driveClient.isAuthenticated() || this.state.isLoading || this.isSyncingSilent) return;
+    this.isSyncingSilent = true;
+
     try {
-      let fileId = this.state.listFileId;
-      if (!fileId && this.state.thumbsFolderId) {
-        const files = await driveClient.listFilesInFolder(this.state.thumbsFolderId);
-        const listFile = files.find(f => f.name.toLowerCase() === this.config.listFileName.toLowerCase());
-        if (listFile) {
-          fileId = listFile.id;
-          this.state.listFileId = fileId;
+      let folderId = this.state.thumbsFolderId;
+      if (!folderId) {
+        folderId = await driveClient.findOrCreateFolder(this.config.folderName);
+        this.state.thumbsFolderId = folderId;
+      }
+
+      if (!folderId) return;
+
+      // 1. Listar arquivos e subpastas raiz
+      const rootFiles = await driveClient.listFilesInFolder(folderId);
+
+      // 2. Sincronizar lista.txt com verificação inteligente de modifiedTime
+      let listFile = rootFiles.find(f => f.name.toLowerCase() === this.config.listFileName.toLowerCase());
+      let listChanged = false;
+      if (listFile) {
+        this.state.listFileId = listFile.id;
+        const lastMod = this.state.lastListModifiedTime;
+        // Só faz download se o arquivo nunca foi baixado ou se modifiedTime mudou
+        if (!this.state.listContent || !lastMod || lastMod !== listFile.modifiedTime) {
+          const latestText = await driveClient.downloadTextFile(listFile.id);
+          if (latestText !== null && latestText !== undefined && latestText !== this.state.listContent) {
+            this.state.listContent = latestText;
+            listChanged = true;
+          }
+          this.state.lastListModifiedTime = listFile.modifiedTime;
         }
       }
-      if (fileId) {
-        const latestText = await driveClient.downloadTextFile(fileId);
-        if (latestText && latestText !== this.state.listContent) {
-          this.addLog("Nova versão do lista.txt detectada no Google Drive. Atualizando estado...");
-          this.state.listContent = latestText;
-          this.saveStateToStorage();
-          this.syncLocalCatalog();
-          this.render();
+
+      // 3. Separar subpastas (provedores) e arquivos diretos
+      const directFiles = [];
+      const subfolders = [];
+      rootFiles.forEach(f => {
+        if (f.mimeType === 'application/vnd.google-apps.folder') {
+          subfolders.push(f);
+        } else {
+          directFiles.push(f);
         }
+      });
+
+      this.state.driveProviders = subfolders.map(f => f.name);
+      const allFiles = [...directFiles];
+
+      // Busca em subpastas de provedores
+      await Promise.all(subfolders.map(async (subfolder) => {
+        try {
+          const subFiles = await driveClient.listFilesInFolder(subfolder.id);
+          const processed = subFiles.map(sf => ({
+            ...sf,
+            providerName: subfolder.name
+          }));
+          allFiles.push(...processed);
+        } catch (e) {
+          // ignora erro em subpasta isolada
+        }
+      }));
+
+      // 4. Comparar os arquivos .webp e lista.txt encontrados com o estado atual
+      const getFingerprint = (files) => (files || [])
+        .filter(f => f.mimeType === 'image/webp' || f.name.toLowerCase() === this.config.listFileName.toLowerCase())
+        .map(f => `${f.id}:${f.name}:${f.modifiedTime || f.size || ''}`)
+        .sort()
+        .join('|');
+
+      const newFingerprint = getFingerprint(allFiles);
+      const currentFingerprint = getFingerprint(this.state.driveFiles);
+
+      let driveFilesChanged = newFingerprint !== currentFingerprint;
+
+      if (driveFilesChanged) {
+        this.state.driveFiles = allFiles;
+      }
+
+      // 5. Se houve alteração na lista ou nos arquivos do Drive, re-sincroniza o catálogo local e atualiza a tela
+      if (listChanged || driveFilesChanged) {
+        this.addLog("Sincronização em segundo plano: Status de miniaturas ou lista atualizados.");
+        this.saveStateToStorage();
+        this.syncLocalCatalog();
+        this.render();
       }
     } catch (err) {
-      console.warn("[ThumbSync] Auto-sync em segundo plano:", err.message);
+      console.warn("[ThumbSync] Auto-sync silencioso em segundo plano:", err.message);
+    } finally {
+      this.isSyncingSilent = false;
     }
   }
 
