@@ -347,6 +347,21 @@ class ThumbSyncApp {
       this.syncLocalCatalog();
       this.render();
     });
+
+    // Auto-sincronização periódica em segundo plano (a cada 10s) para manter clientes atualizados
+    setInterval(() => {
+      this.syncOnlyListSilent();
+    }, 10000);
+
+    // Auto-sincronização quando o usuário foca na janela/aba
+    window.addEventListener('focus', () => {
+      this.syncOnlyListSilent();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        this.syncOnlyListSilent();
+      }
+    });
   }
 
   loadStateFromStorage() {
@@ -740,6 +755,68 @@ class ThumbSyncApp {
     } finally {
       this.state.isLoading = false;
       this.render();
+    }
+  }
+
+  /**
+   * Obtém a versão mais recente do arquivo lista.txt direto do Google Drive
+   * imediatamente antes de executar qualquer alteração para evitar sobreescrever
+   * modificações concorrentes feitas por outros usuários (prevenindo a ressurreição de dados).
+   */
+  async fetchLatestListContent() {
+    if (driveClient.isAuthenticated()) {
+      try {
+        let fileId = this.state.listFileId;
+        if (!fileId && this.state.thumbsFolderId) {
+          const files = await driveClient.listFilesInFolder(this.state.thumbsFolderId);
+          const listFile = files.find(f => f.name.toLowerCase() === this.config.listFileName.toLowerCase());
+          if (listFile) {
+            fileId = listFile.id;
+            this.state.listFileId = fileId;
+          }
+        }
+        if (fileId) {
+          const latestText = await driveClient.downloadTextFile(fileId);
+          if (latestText !== null && latestText !== undefined) {
+            this.state.listContent = latestText;
+            this.saveStateToStorage();
+            this.syncLocalCatalog();
+          }
+        }
+      } catch (err) {
+        console.warn("[ThumbSync] Não foi possível re-baixar a lista do Drive antes de alterar:", err.message);
+      }
+    }
+    return this.state.listContent;
+  }
+
+  /**
+   * Sincronização silenciosa em segundo plano para detectar e refletir alterações concorrentes.
+   */
+  async syncOnlyListSilent() {
+    if (!driveClient.isAuthenticated() || this.state.isLoading) return;
+    try {
+      let fileId = this.state.listFileId;
+      if (!fileId && this.state.thumbsFolderId) {
+        const files = await driveClient.listFilesInFolder(this.state.thumbsFolderId);
+        const listFile = files.find(f => f.name.toLowerCase() === this.config.listFileName.toLowerCase());
+        if (listFile) {
+          fileId = listFile.id;
+          this.state.listFileId = fileId;
+        }
+      }
+      if (fileId) {
+        const latestText = await driveClient.downloadTextFile(fileId);
+        if (latestText && latestText !== this.state.listContent) {
+          this.addLog("Nova versão do lista.txt detectada no Google Drive. Atualizando estado...");
+          this.state.listContent = latestText;
+          this.saveStateToStorage();
+          this.syncLocalCatalog();
+          this.render();
+        }
+      }
+    } catch (err) {
+      console.warn("[ThumbSync] Auto-sync em segundo plano:", err.message);
     }
   }
 
@@ -1454,9 +1531,11 @@ class ThumbSyncApp {
     setTimeout(removeToast, 7000);
   }
 
-  handleAddGamesToList(providerName, gameNames) {
+  async handleAddGamesToList(providerName, gameNames) {
     const validGames = gameNames.map(g => g.trim()).filter(Boolean);
     if (validGames.length === 0) return;
+
+    await this.fetchLatestListContent();
 
     const normProvider = this.normalizeName(providerName);
     const existingItems = [];
@@ -1516,8 +1595,10 @@ class ThumbSyncApp {
     this.saveUpdatedList(updatedLines.join('\n'));
   }
 
-  handleEditGameInList(item, newName) {
+  async handleEditGameInList(item, newName) {
     if (!newName || newName.trim() === '' || newName.trim() === item.displayName) return;
+
+    await this.fetchLatestListContent();
 
     const trimmedNewName = newName.trim();
     this.addLog(`Renomeando '${item.displayName}' para '${trimmedNewName}'...`);
@@ -1619,7 +1700,8 @@ class ThumbSyncApp {
     this.saveUpdatedList(cleanedFileContent);
   }
 
-  handleToggleNotFound(item) {
+  async handleToggleNotFound(item) {
+    await this.fetchLatestListContent();
     const lines = this.state.listContent.split(/\r?\n/);
     const sections = [];
     let currentSection = null;
@@ -1701,7 +1783,8 @@ class ThumbSyncApp {
     }
   }
 
-  handleTogglePriority(item) {
+  async handleTogglePriority(item) {
+    await this.fetchLatestListContent();
     const lines = this.state.listContent.split(/\r?\n/);
     const sections = [];
     let currentSection = null;
@@ -1783,9 +1866,11 @@ class ThumbSyncApp {
     }
   }
 
-  handleExcludeGameFromList(item) {
+  async handleExcludeGameFromList(item) {
     const isConfirmed = confirm(`Excluir o jogo "${item.displayName}" do catálogo do provedor "${item.providerName}"?\nEsta alteração modificará o arquivo list.txt.`);
     if (!isConfirmed) return;
+
+    await this.fetchLatestListContent();
 
     this.addLog(`Removendo '${item.displayName}' do provedor '${item.providerName}'...`);
 
@@ -1888,9 +1973,11 @@ class ThumbSyncApp {
   /**
    * Remove da lista todos os jogos que já possuem arquivo .webp correspondente no Drive.
    */
-  handleClearFinishedGames() {
+  async handleClearFinishedGames() {
     const isConfirmed = confirm(`Deseja remover da lista todos os jogos que já possuem miniaturas (.webp) no Drive?\nEsta ação atualizará o arquivo ${this.config.listFileName}.`);
     if (!isConfirmed) return;
+
+    await this.fetchLatestListContent();
 
     this.addLog("Iniciando limpeza de jogos concluídos...");
 
@@ -1974,12 +2061,14 @@ class ThumbSyncApp {
   /**
    * Remove múltiplos jogos selecionados da lista.txt.
    */
-  handleDeleteSelectedGames() {
+  async handleDeleteSelectedGames() {
     const selectedCount = this.state.selectedListKeys.size;
     if (selectedCount === 0) return;
 
     const isConfirmed = confirm(`Excluir os ${selectedCount} jogos selecionados da lista de provedores?\nEsta alteração modificará o arquivo ${this.config.listFileName}.`);
     if (!isConfirmed) return;
+
+    await this.fetchLatestListContent();
 
     this.addLog(`Removendo ${selectedCount} jogos selecionados...`);
 
@@ -2046,6 +2135,39 @@ class ThumbSyncApp {
     const cleanedFileContent = finalLines.join('\n').replace(/\n\s*\n\s*\n/g, '\n\n').trim();
     this.state.selectedListKeys.clear();
     this.saveUpdatedList(cleanedFileContent);
+  }
+
+  /**
+   * Importa jogos a partir de um arquivo CSV/planilha e os insere no provedor selecionado.
+   */
+  async handleImportCSV(providerName, file) {
+    if (!file || !providerName) return;
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/);
+      const gameNames = [];
+
+      lines.forEach(line => {
+        const parts = line.split(/[,;]/);
+        parts.forEach(part => {
+          const clean = part.replace(/^["']|["']$/g, '').trim();
+          if (clean && !clean.toLowerCase().includes('name') && !clean.toLowerCase().includes('jogo') && !clean.toLowerCase().includes('titulo')) {
+            gameNames.push(clean);
+          }
+        });
+      });
+
+      if (gameNames.length > 0) {
+        await this.handleAddGamesToList(providerName, gameNames);
+        this.state.isImportingCSV = false;
+        this.renderActiveTab();
+      } else {
+        alert("Nenhum nome de jogo válido foi encontrado na planilha.");
+      }
+    } catch (err) {
+      console.error("Erro ao importar CSV:", err);
+      alert("Falha ao ler o arquivo CSV.");
+    }
   }
 
   // --- HTML DRAW PIPELINE ---
@@ -4104,17 +4226,19 @@ class ThumbSyncApp {
 
       const btnCreateProvider = document.getElementById('dialog-add-provider-confirm');
       if (btnCreateProvider && providerDialog) {
-        btnCreateProvider.addEventListener('click', () => {
+        btnCreateProvider.addEventListener('click', async () => {
           const input = document.getElementById('new-provider-name');
           if (input && input.value.trim() !== '') {
             const name = input.value.trim();
+
+            await this.fetchLatestListContent();
 
             const lines = this.state.listContent.split(/\r?\n/);
             if (lines.length > 0 && lines[lines.length - 1].trim() !== '') {
               lines.push('');
             }
             lines.push(`Provedor: ${name}`);
-            this.saveUpdatedList(lines.join('\n'));
+            await this.saveUpdatedList(lines.join('\n'));
             providerDialog.classList.add('hidden');
             input.value = '';
           }
@@ -4179,7 +4303,7 @@ class ThumbSyncApp {
 
       const btnAddGameConfirm = document.getElementById('modal-add-game-confirm');
       if (btnAddGameConfirm) {
-        btnAddGameConfirm.addEventListener('click', () => {
+        btnAddGameConfirm.addEventListener('click', async () => {
           const providerSelect = document.getElementById('modal-add-game-provider-select');
           const textarea = document.getElementById('new-game-displayNames');
 
@@ -4189,7 +4313,7 @@ class ThumbSyncApp {
           if (textValue !== '' && selectedProvider) {
             const gameLines = textValue.split('\n').map(l => l.trim()).filter(Boolean);
             if (gameLines.length > 0) {
-              this.handleAddGamesToList(selectedProvider, gameLines);
+              await this.handleAddGamesToList(selectedProvider, gameLines);
             }
             this.state.isAddingGame = false;
             this.renderActiveTab();
@@ -4207,7 +4331,7 @@ class ThumbSyncApp {
 
       const btnImportCSVConfirm = document.getElementById('modal-import-csv-confirm');
       if (btnImportCSVConfirm) {
-        btnImportCSVConfirm.addEventListener('click', () => {
+        btnImportCSVConfirm.addEventListener('click', async () => {
           const providerSelect = document.getElementById('modal-import-csv-provider-select');
           const fileInput = document.getElementById('import-csv-file-input');
 
@@ -4215,7 +4339,7 @@ class ThumbSyncApp {
           const file = fileInput ? fileInput.files[0] : null;
 
           if (selectedProvider && file) {
-            this.handleImportCSV(selectedProvider, file);
+            await this.handleImportCSV(selectedProvider, file);
           } else if (!file) {
             alert("Por favor, selecione um arquivo CSV.");
           }
@@ -4252,22 +4376,22 @@ class ThumbSyncApp {
 
       const notFoundTriggers = document.querySelectorAll('[data-notfound-catalog-key]');
       notFoundTriggers.forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        btn.addEventListener('click', async (e) => {
           const key = e.currentTarget.getAttribute('data-notfound-catalog-key');
           const catalogItem = this.state.catalogItems.find(i => i.id === key);
           if (catalogItem) {
-            this.handleToggleNotFound(catalogItem);
+            await this.handleToggleNotFound(catalogItem);
           }
         });
       });
 
       const priorityTriggers = document.querySelectorAll('[data-priority-catalog-key]');
       priorityTriggers.forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        btn.addEventListener('click', async (e) => {
           const key = e.currentTarget.getAttribute('data-priority-catalog-key');
           const catalogItem = this.state.catalogItems.find(i => i.id === key);
           if (catalogItem) {
-            this.handleTogglePriority(catalogItem);
+            await this.handleTogglePriority(catalogItem);
           }
         });
       });
@@ -4302,11 +4426,11 @@ class ThumbSyncApp {
 
       const btnEditGameConfirm = document.getElementById('modal-edit-game-confirm');
       if (btnEditGameConfirm) {
-        btnEditGameConfirm.addEventListener('click', () => {
+        btnEditGameConfirm.addEventListener('click', async () => {
           const input = document.getElementById('modal-edit-game-name');
           if (input && this.state.editingGameItem) {
             const newName = input.value;
-            this.handleEditGameInList(this.state.editingGameItem, newName);
+            await this.handleEditGameInList(this.state.editingGameItem, newName);
             this.state.isEditingGameName = false;
             this.state.editingGameItem = null;
             this.renderActiveTab();
@@ -4316,11 +4440,11 @@ class ThumbSyncApp {
 
       const deleteTriggers = document.querySelectorAll('[data-delete-catalog-key]');
       deleteTriggers.forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        btn.addEventListener('click', async (e) => {
           const key = e.currentTarget.getAttribute('data-delete-catalog-key');
           const catalogItem = this.state.catalogItems.find(i => i.id === key);
           if (catalogItem) {
-            this.handleExcludeGameFromList(catalogItem);
+            await this.handleExcludeGameFromList(catalogItem);
           }
         });
       });
