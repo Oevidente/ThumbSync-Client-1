@@ -6,6 +6,14 @@
 
 import { classifyGame, loadMappings } from './gameClassifier.js';
 
+// --- CONFIGURAÇÃO DE CONTAS ADMINISTRADORAS ---
+export const ADMIN_EMAILS = [
+  'andreluiz1902@gmail.com',
+  'decoalves1503@gmail.com',
+  'twdrannokill@gmail.com',
+  'apdesigncontactus@gmail.com'
+];
+
 // --- GOOGLE DRIVE WEB API CLIENT ---
 export class DriveApiClient {
   constructor() {
@@ -364,6 +372,65 @@ class ThumbSyncApp {
     });
   }
 
+  getUserEmail() {
+    return this.state.googleUser?.emailAddress || localStorage.getItem('thumbsync_user_email') || '';
+  }
+
+  registerEmersonAccount(email) {
+    if (!email) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem('thumbsync_emerson_accounts') || '[]');
+      const lower = email.toLowerCase().trim();
+      if (!saved.includes(lower)) {
+        saved.push(lower);
+        localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(saved));
+      }
+    } catch (e) {
+      console.error("Erro ao registrar conta de Emerson:", e);
+    }
+  }
+
+  getEmersonAccounts() {
+    try {
+      return JSON.parse(localStorage.getItem('thumbsync_emerson_accounts') || '[]');
+    } catch (e) {
+      return [];
+    }
+  }
+
+  getProfile() {
+    const email = (this.getUserEmail()).toLowerCase().trim();
+    const isAdminEmail = email && ADMIN_EMAILS.map(e => e.toLowerCase()).includes(email);
+
+    if (isAdminEmail) {
+      return {
+        name: 'André Luiz',
+        role: 'administrador',
+        isAdmin: true,
+        email: email,
+        badgeText: 'Administrador (André Luiz)',
+        badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/30 shadow-sm'
+      };
+    }
+
+    if (email) {
+      this.registerEmersonAccount(email);
+    }
+
+    return {
+      name: 'Emerson',
+      role: 'usuario',
+      isAdmin: false,
+      email: email,
+      badgeText: 'Usuário (Emerson)',
+      badgeColor: 'bg-blue-500/20 text-blue-300 border-blue-500/30 shadow-sm'
+    };
+  }
+
+  isAdmin() {
+    return this.getProfile().isAdmin;
+  }
+
   loadStateFromStorage() {
     const defaultClientId = '284266654862-bt52sui73h7jbd4tc44u99n0aaiev6og.apps.googleusercontent.com';
     const savedClientId = localStorage.getItem('thumbsync_client_id') || defaultClientId;
@@ -396,6 +463,14 @@ class ThumbSyncApp {
       this.state.customTags = JSON.parse(localStorage.getItem('thumbsync_custom_tags')) || {};
     } catch (e) {
       this.state.customTags = {};
+    }
+    try {
+      const savedUser = localStorage.getItem('thumbsync_google_user');
+      if (savedUser) {
+        this.state.googleUser = JSON.parse(savedUser);
+      }
+    } catch (e) {
+      this.state.googleUser = null;
     }
     this.state.filterTag = localStorage.getItem('thumbsync_filter_tag') || 'todos';
     this.state.filterDate = localStorage.getItem('thumbsync_filter_date') || 'recent';
@@ -575,8 +650,11 @@ class ThumbSyncApp {
     this.addLog("Sessão Google Drive desconectada.");
     driveClient.setAccessToken('');
     this.state.gdriveConnected = false;
+    this.state.googleUser = null;
     localStorage.removeItem('gdrive_access_token');
     localStorage.removeItem('gdrive_token_expires_at');
+    localStorage.removeItem('thumbsync_user_email');
+    localStorage.removeItem('thumbsync_google_user');
     this.saveStateToStorage();
     if (this._tokenRefreshTimer) {
       clearTimeout(this._tokenRefreshTimer);
@@ -604,6 +682,24 @@ class ThumbSyncApp {
     this.state.isLoading = true;
     this.addLog(`Sincronizando com o seu Google Drive...`);
     this.render();
+
+    // Tentar obter informações do perfil logado via API do Drive
+    try {
+      const aboutRes = await driveClient.fetchWithAuth('https://www.googleapis.com/drive/v3/about?fields=user');
+      if (aboutRes.ok) {
+        const aboutData = await aboutRes.json();
+        if (aboutData.user) {
+          this.state.googleUser = aboutData.user;
+          if (aboutData.user.emailAddress) {
+            localStorage.setItem('thumbsync_user_email', aboutData.user.emailAddress);
+          }
+          localStorage.setItem('thumbsync_google_user', JSON.stringify(aboutData.user));
+          this.addLog(`Perfil reconhecido: ${aboutData.user.displayName || aboutData.user.emailAddress}`);
+        }
+      }
+    } catch (userErr) {
+      console.warn("[ThumbSync] Não foi possível verificar o perfil do usuário Google:", userErr.message);
+    }
 
     try {
       this.addLog(`Buscando pasta '${this.config.folderName}' no Drive...`);
@@ -2175,6 +2271,7 @@ class ThumbSyncApp {
     const root = document.getElementById('root');
     if (!root) return;
 
+    const profile = this.getProfile();
     const listedItems = this.state.catalogItems.filter(i => i.isListed);
     const completedGames = listedItems.filter(i => i.hasWebp).length;
     const totalListedCount = listedItems.length;
@@ -2460,12 +2557,17 @@ class ThumbSyncApp {
           <!-- Bottom account control -->
           <div class="border-t border-white/[0.05] pt-4 flex flex-col gap-2 relative z-10 w-full select-none">
             ${this.state.gdriveConnected ? `
-              <div class="flex items-center gap-3 bg-white/[0.015] border border-white/[0.04] p-2.5 rounded-2xl w-full">
-                <div class="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center font-bold text-xs text-white uppercase shadow-sm select-none">G</div>
-                <div class="min-w-0 flex-1">
-                  <p class="text-[11px] font-bold text-white truncate leading-none">Drive Ativo</p>
-                  <span class="text-[9px] text-zinc-500 font-semibold truncate mt-1 block">Integração de Contas</span>
+              <div class="flex flex-col gap-1.5 bg-white/[0.015] border border-white/[0.04] p-3 rounded-2xl w-full">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-8 h-8 rounded-full ${profile.isAdmin ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-blue-600/20 text-blue-300 border border-blue-500/30'} flex items-center justify-center font-black text-xs uppercase shrink-0">
+                    ${profile.isAdmin ? '👑' : '👤'}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <p class="text-[11px] font-extrabold text-white truncate leading-none">${profile.name}</p>
+                    <span class="text-[9px] ${profile.isAdmin ? 'text-amber-400' : 'text-blue-400'} font-semibold truncate mt-0.5 block">${profile.isAdmin ? 'Administrador' : 'Usuário Comum'}</span>
+                  </div>
                 </div>
+                ${profile.email ? `<p class="text-[9px] text-zinc-500 font-mono truncate pt-1 border-t border-white/5">${profile.email}</p>` : ''}
               </div>
               <button id="btn-logout" class="flex items-center justify-center gap-2 text-xs font-bold py-2 px-3 text-center rounded-xl w-full text-red-400 hover:bg-red-500/10 transition-colors border border-red-500/15 cursor-pointer">
                 Desconectar Google
@@ -2490,6 +2592,11 @@ class ThumbSyncApp {
                 <span class="hidden sm:inline">${this.state.gdriveConnected ? "GOOGLE DRIVE CONECTADO" : "NÃO CONECTADO"}</span>
                 <span class="inline sm:hidden">${this.state.gdriveConnected ? "CONECTADO" : "OFFLINE"}</span>
               </span>
+              ${this.state.gdriveConnected ? `
+                <span class="px-2.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-black border ${profile.badgeColor} flex items-center gap-1 shadow-sm">
+                  ${profile.isAdmin ? '👑 André Luiz' : '👤 Emerson'}
+                </span>
+              ` : ''}
             </div>
 
             <!-- Apple-style Center Title for Mobile -->
@@ -3365,6 +3472,19 @@ class ThumbSyncApp {
 
                           <!-- Action buttons row, aligned below the information -->
                           <div class="flex items-center flex-wrap gap-1.5 pl-6 mt-1">
+                            ${this.isAdmin() ? `
+                            <a href="https://www.google.com/search?tbm=isch&q=${encodeURIComponent(game.providerName + ' ' + game.displayName)}" 
+                               target="_blank" 
+                               rel="noopener noreferrer" 
+                               class="w-7 h-7 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 flex items-center justify-center cursor-pointer text-purple-400 transition-colors shrink-0" 
+                               title="Pesquisar Imagem no Google (Administrador)"
+                               onclick="event.stopPropagation()">
+                              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 7.5v6m3-3h-6" />
+                              </svg>
+                            </a>
+                            ` : ''}
                             <button data-copy-catalog-name="${game.displayName.replace(/"/g, '&quot;')}" class="w-7 h-7 rounded-lg bg-zinc-500/5 hover:bg-zinc-500/15 border border-zinc-500/10 flex items-center justify-center cursor-pointer text-zinc-400 transition-colors" title="Copiar Nome">
                               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
@@ -3498,11 +3618,14 @@ class ThumbSyncApp {
    * TELA CONFIGURAÇÃO (GOOGLE CLIENT ID)
    */
   renderSettings(container) {
+    const profile = this.getProfile();
+    const emersonAccounts = this.getEmersonAccounts();
+
     container.innerHTML = `
       <div class="space-y-6 text-left select-none max-w-2xl">
         <div class="pb-2 border-b border-white/[0.05]">
-          <h1 class="text-2xl font-black text-white tracking-tight">Conexão com a Nuvem</h1>
-          <p class="text-zinc-500 text-xs mt-0.5">Conecte sua conta do Google para sincronizar as miniaturas de jogos e gerenciar seu catálogo diretamente do Drive.</p>
+          <h1 class="text-2xl font-black text-white tracking-tight">Conexão & Perfis</h1>
+          <p class="text-zinc-500 text-xs mt-0.5">Gerencie sua conta do Google, identifique seu perfil de acesso e veja as permissões atribuídas.</p>
         </div>
 
         <div class="space-y-6">
@@ -3516,7 +3639,11 @@ class ThumbSyncApp {
                   </svg>
                 </div>
                 <div>
-                  <h3 class="text-xs font-black t              <div class="flex items-center gap-1.5">
+                  <h3 class="text-xs font-black text-white">Google Drive</h3>
+                  <p class="text-[10px] text-zinc-500 font-semibold">Status de Autenticação</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5">
                 <span class="w-2.5 h-2.5 rounded-full ${this.state.gdriveConnected ? 'bg-[#10b981] shadow-[0_0_8px_#10b981]' : 'bg-[#f59e0b] shadow-[0_0_8px_#f59e0b]'}"></span>
                 <span class="text-xs font-bold text-zinc-400">
                   ${this.state.gdriveConnected ? 'Conectado' : 'Desconectado'}
@@ -3527,7 +3654,7 @@ class ThumbSyncApp {
             ${this.state.gdriveConnected ? `
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-neutral-900/60 border border-white/[0.04] p-4 rounded-xl leading-relaxed">
                 <div class="min-w-0">
-                  <p class="text-xs font-bold text-white">Google Drive Conectado</p>
+                  <p class="text-xs font-bold text-white truncate">${profile.email ? profile.email : 'Google Drive Conectado'}</p>
                   <p class="text-[10px] text-zinc-400 font-semibold leading-relaxed mt-0.5 max-w-md">Seu catálogo e arquivo de lista estão sendo salvos com segurança em sua própria pasta na nuvem.</p>
                 </div>
                 <button class="btn-logout-action flex items-center justify-center gap-2 text-xs font-bold py-2.5 px-4 text-center rounded-xl text-red-400 hover:bg-red-500/10 transition-colors border border-red-500/15 cursor-pointer shrink-0">
@@ -3551,6 +3678,72 @@ class ThumbSyncApp {
                 </button>
               </div>
             `}
+          </div>
+
+          <!-- Gestão de Perfis Card -->
+          <div class="rounded-3xl bg-white/[0.015] border border-white/[0.05] p-6 space-y-5">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-purple-600/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shadow-sm">
+                  <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                  </svg>
+                </div>
+                <div>
+                  <h3 class="text-xs font-black text-white">Perfis de Acesso</h3>
+                  <p class="text-[10px] text-zinc-500 font-semibold">Mapeamento de Contas e Permissões</p>
+                </div>
+              </div>
+              <span class="text-[10px] font-black px-2.5 py-1 rounded-full border ${profile.badgeColor}">
+                ${profile.isAdmin ? '👑 André Luiz (Admin)' : '👤 Emerson (Usuário)'}
+              </span>
+            </div>
+
+            <!-- Perfil Administrador -->
+            <div class="bg-neutral-900/60 border border-amber-500/20 rounded-2xl p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                  👑 Perfil Administrador: André Luiz
+                </span>
+                <span class="text-[9px] bg-amber-500/20 text-amber-300 font-bold px-2 py-0.5 rounded-md">Administrador</span>
+              </div>
+              <p class="text-[11px] text-zinc-400 font-medium leading-relaxed">
+                Possui acesso a todas as funcionalidades do sistema e ao <strong class="text-amber-200 font-bold">Botão exclusivo de Link Direto para Busca de Imagens no Google</strong> na lista de jogos.
+              </p>
+              <div class="pt-2 border-t border-white/5 space-y-1">
+                <span class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider block">Contas Google Atreladas ao Administrador:</span>
+                <div class="flex flex-wrap gap-1.5">
+                  ${ADMIN_EMAILS.map(email => `
+                    <span class="text-[10px] font-mono bg-white/5 text-zinc-300 border border-white/10 px-2 py-0.5 rounded-lg ${profile.email && profile.email.toLowerCase() === email.toLowerCase() ? 'border-amber-500/50 text-amber-300 font-bold bg-amber-500/10' : ''}">${email}</span>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+
+            <!-- Perfil Usuário Comum -->
+            <div class="bg-neutral-900/60 border border-blue-500/20 rounded-2xl p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-black text-blue-300 flex items-center gap-1.5">
+                  👤 Perfil Usuário Comum: Emerson
+                </span>
+                <span class="text-[9px] bg-blue-500/20 text-blue-300 font-bold px-2 py-0.5 rounded-md">Usuário Padrão</span>
+              </div>
+              <p class="text-[11px] text-zinc-400 font-medium leading-relaxed">
+                Acesso standard de organização: visualização do catálogo, adição/edição de jogos, envio de miniaturas e controle de prioridades.
+              </p>
+              <div class="pt-2 border-t border-white/5 space-y-1">
+                <span class="text-[9px] font-bold text-zinc-500 uppercase tracking-wider block">Contas Google Registradas sob este Perfil:</span>
+                ${emersonAccounts.length > 0 ? `
+                  <div class="flex flex-wrap gap-1.5">
+                    ${emersonAccounts.map(email => `
+                      <span class="text-[10px] font-mono bg-white/5 text-zinc-300 border border-white/10 px-2 py-0.5 rounded-lg ${profile.email && profile.email.toLowerCase() === email.toLowerCase() ? 'border-blue-500/50 text-blue-300 font-bold bg-blue-500/10' : ''}">${email}</span>
+                    `).join('')}
+                  </div>
+                ` : `
+                  <p class="text-[10px] text-zinc-500 italic">Qualquer conta Google conectada que não pertença à lista de administradores é automaticamente vinculada ao perfil de Emerson.</p>
+                `}
+              </div>
+            </div>
           </div>
         </div>
       </div>
