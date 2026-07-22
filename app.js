@@ -316,7 +316,13 @@ class ThumbSyncApp {
       selectedListKeys: new Set(),
       collapsedProviderKeys: new Set(),
       catalogPage: 1,
-      notifiedNotFoundGames: false
+      notifiedNotFoundGames: false,
+
+      // History state
+      historyItems: [],
+      itemAddedDates: {},
+      muralSubTab: 'active',
+      historySearchQuery: ''
     };
 
     this.config = {
@@ -324,6 +330,8 @@ class ThumbSyncApp {
       folderName: 'Thumbs',
       listFileName: 'lista.txt',
       tagsFileName: 'tags.json',
+      historyFileName: 'historico.json',
+      addedDatesFileName: 'added_dates.json',
     };
 
     this.imageCache = new Map(); // fileId -> objectURL
@@ -487,6 +495,16 @@ class ThumbSyncApp {
       this.state.customTags = {};
     }
     try {
+      this.state.historyItems = JSON.parse(localStorage.getItem('thumbsync_history_items')) || [];
+    } catch (e) {
+      this.state.historyItems = [];
+    }
+    try {
+      this.state.itemAddedDates = JSON.parse(localStorage.getItem('thumbsync_item_added_dates')) || {};
+    } catch (e) {
+      this.state.itemAddedDates = {};
+    }
+    try {
       const savedUser = localStorage.getItem('thumbsync_google_user');
       if (savedUser) {
         this.state.googleUser = JSON.parse(savedUser);
@@ -508,8 +526,141 @@ class ThumbSyncApp {
     localStorage.setItem('thumbsync_tags_file_name', this.config.tagsFileName);
     localStorage.setItem('thumbsync_cached_list_content', this.state.listContent);
     localStorage.setItem('thumbsync_custom_tags', JSON.stringify(this.state.customTags || {}));
+    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
+    localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
     localStorage.setItem('thumbsync_filter_tag', this.state.filterTag || 'todos');
     localStorage.setItem('thumbsync_filter_date', this.state.filterDate || 'recent');
+  }
+
+  getTodayDateString() {
+    const d = new Date();
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  formatDateToBR(dateStr) {
+    if (!dateStr) return '';
+    if (dateStr.includes('-')) {
+      const parts = dateStr.split('T')[0].split('-');
+      if (parts.length === 3) {
+        return `${parts[2]}/${parts[1]}/${parts[0]}`;
+      }
+    }
+    return dateStr;
+  }
+
+  getAddedDateForItem(itemId) {
+    if (this.state.itemAddedDates && this.state.itemAddedDates[itemId]) {
+      return this.state.itemAddedDates[itemId];
+    }
+    const today = this.getTodayDateString();
+    if (!this.state.itemAddedDates) this.state.itemAddedDates = {};
+    this.state.itemAddedDates[itemId] = today;
+    this.saveAddedDates();
+    return today;
+  }
+
+  recordAddedDatesForGames(providerName, gameNames) {
+    const today = this.getTodayDateString();
+    if (!this.state.itemAddedDates) this.state.itemAddedDates = {};
+    let changed = false;
+    (gameNames || []).forEach(name => {
+      const normName = this.normalizeName(name);
+      if (!normName) return;
+      const key = `${this.normalizeName(providerName)}::${normName}`;
+      if (!this.state.itemAddedDates[key]) {
+        this.state.itemAddedDates[key] = today;
+        changed = true;
+      }
+    });
+    if (changed) {
+      this.saveAddedDates();
+    }
+  }
+
+  async saveAddedDates() {
+    localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
+    if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
+      try {
+        await driveClient.saveTextFile(this.config.addedDatesFileName, JSON.stringify(this.state.itemAddedDates, null, 2), this.state.thumbsFolderId);
+      } catch (e) {
+        console.warn("Erro ao salvar added_dates.json no Drive:", e);
+      }
+    }
+  }
+
+  async saveHistory() {
+    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
+    if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
+      try {
+        await driveClient.saveTextFile(this.config.historyFileName, JSON.stringify(this.state.historyItems, null, 2), this.state.thumbsFolderId);
+      } catch (e) {
+        console.warn("Erro ao salvar historico.json no Drive:", e);
+      }
+    }
+  }
+
+  mergeDriveHistory(driveHistory) {
+    if (!Array.isArray(driveHistory)) return;
+    const map = new Map();
+    (this.state.historyItems || []).forEach(item => {
+      map.set(item.id, item);
+    });
+    driveHistory.forEach(item => {
+      if (!map.has(item.id)) {
+        map.set(item.id, item);
+      }
+    });
+    this.state.historyItems = Array.from(map.values());
+    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems));
+  }
+
+  async addItemsToHistory(items) {
+    if (!items || items.length === 0) return;
+    if (!this.state.historyItems) this.state.historyItems = [];
+    const map = new Map(this.state.historyItems.map(i => [i.id, i]));
+    let addedCount = 0;
+
+    items.forEach(item => {
+      const addedDate = this.getAddedDateForItem(item.id);
+      const historyObj = {
+        id: item.id,
+        displayName: item.displayName,
+        normalizedName: item.normalizedName,
+        providerName: item.providerName,
+        hasWebp: true,
+        driveFileId: item.driveFileId || '',
+        fileSize: item.fileSize || 0,
+        modifiedTime: item.modifiedTime || '',
+        addedDate: addedDate,
+        completedDate: new Date().toISOString(),
+        isHistoryItem: true
+      };
+      map.set(item.id, historyObj);
+      addedCount++;
+    });
+
+    this.state.historyItems = Array.from(map.values());
+    await this.saveHistory();
+    this.addLog(`${addedCount} jogo(s) movido(s) para o Histórico de Concluídos.`);
+  }
+
+  async restoreItemFromHistory(historyItem) {
+    if (!historyItem) return;
+    this.addLog(`Restaurando '${historyItem.displayName}' do Histórico para o Mural de Jogos...`);
+
+    this.state.historyItems = (this.state.historyItems || []).filter(i => i.id !== historyItem.id);
+    await this.saveHistory();
+
+    await this.fetchLatestListContent();
+    await this.handleAddGamesToList(historyItem.providerName, [historyItem.displayName]);
+
+    this.closePreviewModal();
+    this.syncLocalCatalog();
+    this.render();
+    alert(`"${historyItem.displayName}" foi restaurado do Histórico com sucesso e voltou para o Mural de Jogos!`);
   }
 
   addLog(message) {
@@ -781,6 +932,34 @@ class ThumbSyncApp {
           this.state.customTags = JSON.parse(tagsText);
         } catch (e) {
           this.addLog("Aviso: Falha ao processar arquivo de tags. Usando cache local.");
+        }
+      }
+
+      // Sincronizar Histórico de Concluídos (historico.json)
+      const historyFile = allFiles.find(f => f.name.toLowerCase() === this.config.historyFileName.toLowerCase());
+      if (historyFile) {
+        try {
+          const historyText = await driveClient.downloadTextFile(historyFile.id);
+          const driveHistory = JSON.parse(historyText);
+          if (Array.isArray(driveHistory)) {
+            this.mergeDriveHistory(driveHistory);
+          }
+        } catch (e) {
+          console.warn("Aviso ao ler historico.json do Drive:", e);
+        }
+      }
+
+      // Sincronizar Datas de Adição (added_dates.json)
+      const datesFile = allFiles.find(f => f.name.toLowerCase() === this.config.addedDatesFileName.toLowerCase());
+      if (datesFile) {
+        try {
+          const datesText = await driveClient.downloadTextFile(datesFile.id);
+          const driveDates = JSON.parse(datesText);
+          if (typeof driveDates === 'object' && driveDates !== null) {
+            this.state.itemAddedDates = { ...driveDates, ...this.state.itemAddedDates };
+          }
+        } catch (e) {
+          console.warn("Aviso ao ler added_dates.json do Drive:", e);
         }
       }
 
@@ -1087,6 +1266,7 @@ class ThumbSyncApp {
 
     listGames.forEach(game => {
       const key = `${this.normalizeName(game.providerName)}::${game.normalizedName}`;
+      const addedDate = this.getAddedDateForItem(key);
       itemsMap.set(key, {
         id: key,
         displayName: game.displayName,
@@ -1095,7 +1275,8 @@ class ThumbSyncApp {
         isListed: true,
         hasWebp: false,
         isNotFound: game.isNotFound,
-        isPriority: game.isPriority
+        isPriority: game.isPriority,
+        addedDate: addedDate
       });
     });
 
@@ -1782,6 +1963,8 @@ class ThumbSyncApp {
       return;
     }
 
+    this.recordAddedDatesForGames(providerName, gamesToAdd);
+
     this.addLog(`Adicionando ${gamesToAdd.length} jogos ao provedor '${providerName}'...`);
 
     const lines = this.state.listContent.split(/\r?\n/);
@@ -2166,6 +2349,10 @@ class ThumbSyncApp {
       }
     }
 
+    if (deleted && item && item.hasWebp) {
+      await this.addItemsToHistory([item]);
+    }
+
     const filteredSections = sections.filter(sec => {
       const genuineGames = sec.games.filter(g => !g.isBlankOrComment);
       if (genuineGames.length === 0) {
@@ -2194,7 +2381,7 @@ class ThumbSyncApp {
    * Remove da lista todos os jogos que já possuem arquivo .webp correspondente no Drive.
    */
   async handleClearFinishedGames() {
-    const isConfirmed = confirm(`Deseja remover da lista todos os jogos que já possuem miniaturas (.webp) no Drive?\nEsta ação atualizará o arquivo ${this.config.listFileName}.`);
+    const isConfirmed = confirm(`Deseja remover da lista todos os jogos que já possuem miniaturas (.webp) no Drive?\n\nEstes jogos serão movidos para o Histórico de Concluídos (separados por dia de adição) e removidos do Mural de Demandas.`);
     if (!isConfirmed) return;
 
     await this.fetchLatestListContent();
@@ -2245,6 +2432,7 @@ class ThumbSyncApp {
     if (currentSection) sections.push(currentSection);
 
     let removedCount = 0;
+    const itemsMovedToHistory = [];
     sections.forEach(sec => {
       sec.games = sec.games.filter(g => {
         if (g.isBlankOrComment) return true;
@@ -2254,6 +2442,7 @@ class ThumbSyncApp {
 
         if (item && item.hasWebp) {
           removedCount++;
+          itemsMovedToHistory.push(item);
           return false;
         }
         return true;
@@ -2263,6 +2452,10 @@ class ThumbSyncApp {
     if (removedCount === 0) {
       alert("Nenhum jogo concluído para limpar.");
       return;
+    }
+
+    if (itemsMovedToHistory.length > 0) {
+      await this.addItemsToHistory(itemsMovedToHistory);
     }
 
     const filteredSections = sections.filter(sec => sec.games.some(g => !g.isBlankOrComment));
@@ -2335,13 +2528,25 @@ class ThumbSyncApp {
     }
     if (currentSection) sections.push(currentSection);
 
+    const itemsMovedToHistory = [];
     sections.forEach(sec => {
       sec.games = sec.games.filter(g => {
         if (g.isBlankOrComment) return true;
         const key = `${sec.providerNameNormalized}::${g.normalizedGameName}`;
-        return !this.state.selectedListKeys.has(key);
+        if (this.state.selectedListKeys.has(key)) {
+          const item = this.state.catalogItems.find(ci => ci.id === key);
+          if (item && item.hasWebp) {
+            itemsMovedToHistory.push(item);
+          }
+          return false;
+        }
+        return true;
       });
     });
+
+    if (itemsMovedToHistory.length > 0) {
+      await this.addItemsToHistory(itemsMovedToHistory);
+    }
 
     const filteredSections = sections.filter(sec => sec.games.some(g => !g.isBlankOrComment));
 
@@ -2649,6 +2854,13 @@ class ThumbSyncApp {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                 </svg>
               `)}
+              ${this.renderNavItem('history', 'Histórico', `
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              `, `
+                <span class="ml-auto text-[9px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-bold">${(this.state.historyItems || []).length}</span>
+              `)}
               ${this.isAdmin() ? this.renderNavItem('settings', 'Configurações', `
                 <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
@@ -2790,6 +3002,11 @@ class ThumbSyncApp {
           ${this.renderMobileNavItem('list_manager', 'Mural', `
             <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+          `)}
+          ${this.renderMobileNavItem('history', 'Histórico', `
+            <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
           `)}
           ${this.isAdmin() ? this.renderMobileNavItem('settings', 'Ajustes', `
@@ -2977,7 +3194,15 @@ class ThumbSyncApp {
       this.render();
       return;
     }
-    this.state.activeTab = tab;
+    if (tab === 'history') {
+      this.state.activeTab = 'list_manager';
+      this.state.muralSubTab = 'history';
+    } else if (tab === 'list_manager') {
+      this.state.activeTab = 'list_manager';
+      this.state.muralSubTab = 'mural';
+    } else {
+      this.state.activeTab = tab;
+    }
     this.render();
   }
 
@@ -3031,7 +3256,13 @@ class ThumbSyncApp {
     if (this.state.activeTab === 'catalog') {
       this.renderCatalog(contentFrame);
     } else if (this.state.activeTab === 'list_manager') {
-      this.renderListManager(contentFrame);
+      if (this.state.muralSubTab === 'history') {
+        this.renderHistory(contentFrame);
+      } else {
+        this.renderListManager(contentFrame);
+      }
+    } else if (this.state.activeTab === 'history') {
+      this.renderHistory(contentFrame);
     } else if (this.state.activeTab === 'settings') {
       this.renderSettings(contentFrame);
     }
@@ -3345,6 +3576,189 @@ class ThumbSyncApp {
   }
 
   /**
+   * TELA DE HISTÓRICO DE JOGOS CONCLUÍDOS
+   */
+  renderHistory(container) {
+    const historyList = this.state.historyItems || [];
+
+    // Agrupar itens por data de adição (addedDate)
+    const groupsByDate = new Map();
+    
+    // Ordenar itens com datas mais recentes primeiro
+    const sortedItems = [...historyList].sort((a, b) => {
+      const dateA = a.addedDate || a.addedAt || '2000-01-01';
+      const dateB = b.addedDate || b.addedAt || '2000-01-01';
+      return dateB.localeCompare(dateA);
+    });
+
+    sortedItems.forEach(item => {
+      const dateKey = item.addedDate || (item.addedAt ? item.addedAt.split('T')[0] : 'Sem Data');
+      if (!groupsByDate.has(dateKey)) {
+        groupsByDate.set(dateKey, []);
+      }
+      groupsByDate.get(dateKey).push(item);
+    });
+
+    const datesList = Array.from(groupsByDate.entries());
+
+    container.innerHTML = `
+      <div class="space-y-6 text-left select-none relative w-full">
+        <!-- Subtabs e Voltar -->
+        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-2 border-b border-white/[0.05]">
+          <div>
+            <div class="flex items-center gap-2">
+              <button id="btn-back-to-mural" class="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 transition-colors cursor-pointer mr-1" title="Voltar ao Mural">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+                </svg>
+              </button>
+              <h1 class="text-2xl font-black text-white tracking-tight">Histórico de Concluídos</h1>
+            </div>
+            <p class="text-zinc-500 text-xs mt-1">Jogos que foram marcados com miniatura (.webp) e removidos do Mural de Demandas, organizados por dia de adição.</p>
+          </div>
+          <span class="px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-bold shrink-0">
+            ${historyList.length} ${historyList.length === 1 ? 'jogo concluído' : 'jogos concluídos'}
+          </span>
+        </div>
+
+        ${historyList.length === 0 ? `
+          <div class="py-16 text-center space-y-3 bg-white/[0.01] border border-white/[0.04] rounded-3xl p-8">
+            <div class="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center mx-auto text-blue-400">
+              <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <h3 class="text-sm font-bold text-white">Nenhum jogo no histórico ainda</h3>
+            <p class="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
+              Quando um jogo no Mural tiver sua miniatura (.webp) pronta e for removido (ou ao clicar em "Limpar Feitos"), ele aparecerá aqui automaticamente.
+            </p>
+          </div>
+        ` : `
+          <div class="space-y-6">
+            ${datesList.map(([dateStr, items]) => {
+              let formattedDateHeader = dateStr;
+              if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+                const parts = dateStr.split('-');
+                formattedDateHeader = `${parts[2]}/${parts[1]}/${parts[0]}`;
+              }
+
+              return `
+                <div class="bg-white/[0.015] border border-white/[0.05] rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div class="flex items-center justify-between border-b border-white/[0.04] pb-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-2.5 h-2.5 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.5)]"></span>
+                      <h2 class="text-sm font-black text-white tracking-wide">
+                        Adicionados em: <span class="text-blue-400">${formattedDateHeader}</span>
+                      </h2>
+                    </div>
+                    <span class="text-[10px] font-bold text-zinc-400 bg-white/5 px-2 py-0.5 rounded-md">
+                      ${items.length} ${items.length === 1 ? 'item' : 'itens'}
+                    </span>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+                    ${items.map(item => {
+                      const key = item.id || `${this.normalizeName(item.providerName)}::${this.normalizeName(item.displayName || item.normalizedName)}`;
+                      const catalogItem = this.state.catalogItems.find(ci => ci.id === key);
+                      const hasWebp = catalogItem ? catalogItem.hasWebp : item.hasWebp;
+
+                      return `
+                        <div data-catalog-key="${key}" class="group relative bg-[#131317] border border-white/[0.06] hover:border-blue-500/40 rounded-xl p-3.5 flex flex-col justify-between transition-all hover:bg-white/[0.03] cursor-pointer">
+                          <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0 flex-1">
+                              <span class="text-[9px] font-extrabold uppercase tracking-wider text-blue-400/80 block truncate">
+                                ${item.providerName || 'Sem provedor'}
+                              </span>
+                              <h4 class="text-xs font-bold text-white truncate mt-0.5" title="${item.displayName}">
+                                ${item.displayName}
+                              </h4>
+                            </div>
+                            <span class="text-[8px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
+                              CONCLUÍDO
+                            </span>
+                          </div>
+
+                          <div class="flex items-center justify-between pt-2.5 mt-2 border-t border-white/[0.04]">
+                            <button data-copy-history-name="${(item.displayName || '').replace(/"/g, '&quot;')}" class="flex items-center gap-1 text-[10px] font-semibold text-zinc-400 hover:text-white px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 transition-colors cursor-pointer" title="Copiar Nome">
+                              <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                              </svg>
+                              <span>Copiar Nome</span>
+                            </button>
+
+                            ${hasWebp ? `
+                              <button data-preview-history-key="${key}" class="flex items-center gap-1 text-[10px] font-semibold text-blue-400 hover:text-blue-300 px-2.5 py-1 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 transition-colors cursor-pointer" title="Ver / Baixar Arte">
+                                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                </svg>
+                                <span>Ver Arte</span>
+                              </button>
+                            ` : ''}
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+    `;
+
+    // Bind event listeners para o histórico
+    const btnBack = container.querySelector('#btn-back-to-mural');
+    if (btnBack) {
+      btnBack.addEventListener('click', () => {
+        this.setActiveTab('list_manager');
+      });
+    }
+
+    container.querySelectorAll('[data-catalog-key]').forEach(card => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button') || e.target.closest('a')) return;
+        const key = card.getAttribute('data-catalog-key');
+        const catalogItem = this.state.catalogItems.find(i => i.id === key);
+        if (catalogItem) {
+          this.renderPreviewModal(catalogItem);
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-preview-history-key]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const key = btn.getAttribute('data-preview-history-key');
+        const catalogItem = this.state.catalogItems.find(i => i.id === key);
+        if (catalogItem) {
+          this.renderPreviewModal(catalogItem);
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-copy-history-name]').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const textToCopy = btn.getAttribute('data-copy-history-name');
+        if (textToCopy) {
+          try {
+            await navigator.clipboard.writeText(textToCopy);
+            const originalHTML = btn.innerHTML;
+            btn.innerHTML = '<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400">Copiado!</span>';
+            setTimeout(() => {
+              btn.innerHTML = originalHTML;
+            }, 1500);
+          } catch (err) {
+            console.error('Erro ao copiar:', err);
+          }
+        }
+      });
+    });
+  }
+
+  /**
    * TELA DE GERENCIAMENTO DE LISTA.TXT (Mural)
    */
   renderListManager(container) {
@@ -3480,18 +3894,37 @@ class ThumbSyncApp {
     container.innerHTML = `
       <div class="space-y-6 text-left select-none relative w-full">
         <div class="flex flex-col gap-4 pb-2 border-b border-white/[0.05]">
-          <div>
-            <h1 class="text-2xl font-black text-white tracking-tight">Mural de Jogos</h1>
-            <p class="text-zinc-500 text-xs mt-0.5">Gerencie os jogos, adicione novos provedores e controle seu catálogo visualmente.</p>
+          <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div>
+              <h1 class="text-2xl font-black text-white tracking-tight">Mural de Jogos</h1>
+              <p class="text-zinc-500 text-xs mt-0.5">Gerencie os jogos, adicione novos provedores e controle seu catálogo visualmente.</p>
+            </div>
+
+            <div class="flex items-center gap-2 bg-white/[0.03] border border-white/[0.06] p-1 rounded-xl shrink-0">
+              <button id="subtab-btn-mural" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${this.state.muralSubTab !== 'history' ? 'bg-blue-600 text-white shadow-sm' : 'text-zinc-400 hover:text-white'}">
+                📋 Demandas
+              </button>
+              <button id="subtab-btn-history" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${this.state.muralSubTab === 'history' ? 'bg-blue-600 text-white shadow-sm' : 'text-zinc-400 hover:text-white'}">
+                <span>📜 Histórico</span>
+                <span class="px-1.5 py-0.2 text-[9px] rounded-full bg-white/10 text-white font-extrabold">${(this.state.historyItems || []).length}</span>
+              </button>
+            </div>
           </div>
           
           <!-- Botões de Ação Dinâmicos e Responsivos para Desktop/Tablet/Mobile -->
           <div class="flex flex-row items-center justify-start gap-2 w-full select-none overflow-x-auto py-1 no-scrollbar sm:flex-row sm:items-stretch sm:justify-between sm:gap-2.5 sm:overflow-visible sm:py-0">
-            <button id="btn-clear-finished" class="flex items-center justify-center w-9 h-9 sm:flex-1 sm:h-auto sm:py-2.5 sm:px-3.5 rounded-xl bg-orange-600/[0.15] hover:bg-orange-600/25 text-[#f59e0b] border border-orange-500/20 shadow-sm transition-all cursor-pointer active:scale-95 shrink-0" title="Limpar Jogos Feitos">
+            <button id="btn-clear-finished" class="flex items-center justify-center w-9 h-9 sm:flex-1 sm:h-auto sm:py-2.5 sm:px-3.5 rounded-xl bg-orange-600/[0.15] hover:bg-orange-600/25 text-[#f59e0b] border border-orange-500/20 shadow-sm transition-all cursor-pointer active:scale-95 shrink-0" title="Limpar Jogos Feitos (Mover para o Histórico)">
               <svg class="w-3.5 h-3.5 text-[#f59e0b] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142a2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
               </svg>
               <span class="hidden sm:inline ml-1.5 text-xs font-bold whitespace-nowrap">Limpar Feitos</span>
+            </button>
+            
+            <button id="btn-view-history" class="flex items-center justify-center w-9 h-9 sm:flex-1 sm:h-auto sm:py-2.5 sm:px-3.5 rounded-xl bg-blue-600/[0.15] hover:bg-blue-600/25 text-blue-400 border border-blue-500/20 shadow-sm transition-all cursor-pointer active:scale-95 shrink-0" title="Ver Histórico de Concluídos">
+              <svg class="w-3.5 h-3.5 text-blue-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span class="hidden sm:inline ml-1.5 text-xs font-bold whitespace-nowrap">Histórico (${(this.state.historyItems || []).length})</span>
             </button>
             
             <button id="btn-delete-selected" class="${this.state.selectedListKeys.size > 0 ? 'flex' : 'hidden'} items-center justify-center w-9 h-9 sm:flex-1 sm:h-auto sm:py-2.5 sm:px-3.5 rounded-xl bg-red-600/[0.15] hover:bg-red-600/25 text-red-500 border border-red-500/20 shadow-sm transition-all cursor-pointer active:scale-95 shrink-0" title="Excluir Selecionados">
@@ -4496,6 +4929,30 @@ class ThumbSyncApp {
 
     // EVENTS DE LISTA.TXT
     if (this.state.activeTab === 'list_manager') {
+      const btnSubtabMural = document.getElementById('subtab-btn-mural');
+      if (btnSubtabMural) {
+        btnSubtabMural.addEventListener('click', () => {
+          this.state.muralSubTab = 'mural';
+          this.renderActiveTab();
+        });
+      }
+
+      const btnSubtabHistory = document.getElementById('subtab-btn-history');
+      if (btnSubtabHistory) {
+        btnSubtabHistory.addEventListener('click', () => {
+          this.state.muralSubTab = 'history';
+          this.renderActiveTab();
+        });
+      }
+
+      const btnViewHistory = document.getElementById('btn-view-history');
+      if (btnViewHistory) {
+        btnViewHistory.addEventListener('click', () => {
+          this.state.muralSubTab = 'history';
+          this.renderActiveTab();
+        });
+      }
+
       const btnClearFinished = document.getElementById('btn-clear-finished');
       if (btnClearFinished) {
         btnClearFinished.addEventListener('click', () => {
