@@ -322,7 +322,9 @@ class ThumbSyncApp {
       historyItems: [],
       itemAddedDates: {},
       muralSubTab: 'active',
-      historySearchQuery: ''
+      historySearchQuery: '',
+      historyFileId: null,
+      datesFileId: null
     };
 
     this.config = {
@@ -504,6 +506,9 @@ class ThumbSyncApp {
     } catch (e) {
       this.state.itemAddedDates = {};
     }
+
+    // Unificar e garantir que os dados do histórico fornecidos estejam sempre presentes
+    this.ensureSeedHistoryAndDates();
     try {
       const savedUser = localStorage.getItem('thumbsync_google_user');
       if (savedUser) {
@@ -530,6 +535,154 @@ class ThumbSyncApp {
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
     localStorage.setItem('thumbsync_filter_tag', this.state.filterTag || 'todos');
     localStorage.setItem('thumbsync_filter_date', this.state.filterDate || 'recent');
+  }
+
+  ensureSeedHistoryAndDates() {
+    const seedAddedDates = {
+      "playtech::premium american roulette": "2026-07-22",
+      "playtech::mini roulette": "2026-07-22",
+      "playtech::fire blaze adventure trail": "2026-07-22",
+      "playtech::casino hold 'em (ao vivo)": "2026-07-22",
+      "playtech::casino hold 'em live (ao vivo)": "2026-07-22",
+      "amusnet::ancient dynasty": "2026-07-22",
+      "playtech::fluffy favourites cash collect": "2026-07-22",
+      "playtech::the racaroon 2": "2026-07-22",
+      "playtech::the racaroon 2 jackpot": "2026-07-22",
+      "pragmatic play::sleeping dragon ultra dark": "2026-07-22"
+    };
+
+    const seedHistoryItems = [
+      {
+        "id": "amusnet::ancient dynasty",
+        "displayName": "Ancient Dynasty",
+        "normalizedName": "ancient dynasty",
+        "providerName": "Amusnet",
+        "hasWebp": true,
+        "driveFileId": "1OO6ipYo4HT8yH2mjYK2VisRxLzdzyTud",
+        "fileSize": "1070222",
+        "modifiedTime": "2026-07-22T17:09:03.101Z",
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "playtech::fluffy favourites cash collect",
+        "displayName": "Fluffy Favourites: Cash Collect",
+        "normalizedName": "fluffy favourites cash collect",
+        "providerName": "Playtech",
+        "hasWebp": true,
+        "driveFileId": "1eTes30IuCoz5Q1lo6DATrIPKEmT5metJ",
+        "fileSize": "845942",
+        "modifiedTime": "2026-07-22T17:12:53.774Z",
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "playtech::the racaroon 2",
+        "displayName": "The Racaroon 2",
+        "normalizedName": "the racaroon 2",
+        "providerName": "Playtech",
+        "hasWebp": true,
+        "driveFileId": "1uz_ROhYmKGHWK7IBUMgH6f-5BLW5q750",
+        "fileSize": "1150786",
+        "modifiedTime": "2026-07-22T17:11:38.104Z",
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "playtech::the racaroon 2 jackpot",
+        "displayName": "The Racaroon 2 Jackpot",
+        "normalizedName": "the racaroon 2 jackpot",
+        "providerName": "Playtech",
+        "hasWebp": true,
+        "driveFileId": "16FslxgzU2WbRG7VBQJGOxQXNC_9lxbH4",
+        "fileSize": "787318",
+        "modifiedTime": "2026-07-22T17:10:21.093Z",
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "pragmatic play::sleeping dragon ultra dark",
+        "displayName": "Sleeping Dragon Ultra Dark",
+        "normalizedName": "sleeping dragon ultra dark",
+        "providerName": "Pragmatic Play",
+        "hasWebp": true,
+        "driveFileId": "1Rm--o7p-f7Uv1ilkuWXqeDsOAQJtmrND",
+        "fileSize": "1132728",
+        "modifiedTime": "2026-07-22T17:20:03.156Z",
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "playtech::casino hold 'em (ao vivo)",
+        "displayName": "Casino Hold 'Em (Ao Vivo)",
+        "normalizedName": "casino hold 'em (ao vivo)",
+        "providerName": "Playtech",
+        "hasWebp": true,
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "playtech::casino hold 'em live (ao vivo)",
+        "displayName": "Casino Hold 'Em Live (Ao Vivo)",
+        "normalizedName": "casino hold 'em live (ao vivo)",
+        "providerName": "Playtech",
+        "hasWebp": true,
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "playtech::fire blaze adventure trail",
+        "displayName": "Fire Blaze: Adventure Trail",
+        "normalizedName": "fire blaze adventure trail",
+        "providerName": "Playtech",
+        "hasWebp": true,
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "playtech::mini roulette",
+        "displayName": "Mini Roulette",
+        "normalizedName": "mini roulette",
+        "providerName": "Playtech",
+        "hasWebp": true,
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      },
+      {
+        "id": "playtech::premium american roulette",
+        "displayName": "Premium American Roulette",
+        "normalizedName": "premium american roulette",
+        "providerName": "Playtech",
+        "hasWebp": true,
+        "addedDate": "2026-07-22",
+        "completedDate": "2026-07-22T20:28:52.588Z",
+        "isHistoryItem": true
+      }
+    ];
+
+    if (!this.state.itemAddedDates) this.state.itemAddedDates = {};
+    this.state.itemAddedDates = { ...seedAddedDates, ...this.state.itemAddedDates };
+
+    if (!this.state.historyItems) this.state.historyItems = [];
+    const map = new Map(this.state.historyItems.map(item => [item.id, item]));
+    seedHistoryItems.forEach(item => {
+      if (!map.has(item.id)) {
+        map.set(item.id, item);
+      }
+    });
+    this.state.historyItems = Array.from(map.values());
+
+    localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates));
+    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems));
   }
 
   getTodayDateString() {
@@ -584,7 +737,15 @@ class ThumbSyncApp {
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
     if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
       try {
-        await driveClient.saveTextFile(this.config.addedDatesFileName, JSON.stringify(this.state.itemAddedDates, null, 2), this.state.thumbsFolderId);
+        const fileId = await driveClient.saveTextFile(
+          this.config.addedDatesFileName,
+          JSON.stringify(this.state.itemAddedDates, null, 2),
+          this.state.thumbsFolderId,
+          this.state.datesFileId
+        );
+        if (fileId) {
+          this.state.datesFileId = fileId;
+        }
       } catch (e) {
         console.warn("Erro ao salvar added_dates.json no Drive:", e);
       }
@@ -595,7 +756,15 @@ class ThumbSyncApp {
     localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
     if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
       try {
-        await driveClient.saveTextFile(this.config.historyFileName, JSON.stringify(this.state.historyItems, null, 2), this.state.thumbsFolderId);
+        const fileId = await driveClient.saveTextFile(
+          this.config.historyFileName,
+          JSON.stringify(this.state.historyItems, null, 2),
+          this.state.thumbsFolderId,
+          this.state.historyFileId
+        );
+        if (fileId) {
+          this.state.historyFileId = fileId;
+        }
       } catch (e) {
         console.warn("Erro ao salvar historico.json no Drive:", e);
       }
@@ -936,32 +1105,49 @@ class ThumbSyncApp {
       }
 
       // Sincronizar Histórico de Concluídos (historico.json)
-      const historyFile = allFiles.find(f => f.name.toLowerCase() === this.config.historyFileName.toLowerCase());
-      if (historyFile) {
-        try {
-          const historyText = await driveClient.downloadTextFile(historyFile.id);
-          const driveHistory = JSON.parse(historyText);
-          if (Array.isArray(driveHistory)) {
-            this.mergeDriveHistory(driveHistory);
+      const historyFiles = allFiles.filter(f => f.name.toLowerCase() === this.config.historyFileName.toLowerCase());
+      if (historyFiles.length > 0) {
+        this.addLog(`Sincronizando histórico do Drive (${historyFiles.length} arquivo(s)...)`);
+        // Ordenar por data de modificação mais recente
+        historyFiles.sort((a, b) => new Date(b.modifiedTime || 0) - new Date(a.modifiedTime || 0));
+        this.state.historyFileId = historyFiles[0].id;
+
+        for (const hFile of historyFiles) {
+          try {
+            const historyText = await driveClient.downloadTextFile(hFile.id);
+            const driveHistory = JSON.parse(historyText);
+            if (Array.isArray(driveHistory)) {
+              this.mergeDriveHistory(driveHistory);
+            }
+          } catch (e) {
+            console.warn("Aviso ao ler historico.json do Drive:", e);
           }
-        } catch (e) {
-          console.warn("Aviso ao ler historico.json do Drive:", e);
         }
       }
 
       // Sincronizar Datas de Adição (added_dates.json)
-      const datesFile = allFiles.find(f => f.name.toLowerCase() === this.config.addedDatesFileName.toLowerCase());
-      if (datesFile) {
-        try {
-          const datesText = await driveClient.downloadTextFile(datesFile.id);
-          const driveDates = JSON.parse(datesText);
-          if (typeof driveDates === 'object' && driveDates !== null) {
-            this.state.itemAddedDates = { ...driveDates, ...this.state.itemAddedDates };
+      const datesFiles = allFiles.filter(f => f.name.toLowerCase() === this.config.addedDatesFileName.toLowerCase());
+      if (datesFiles.length > 0) {
+        datesFiles.sort((a, b) => new Date(b.modifiedTime || 0) - new Date(a.modifiedTime || 0));
+        this.state.datesFileId = datesFiles[0].id;
+
+        for (const dFile of datesFiles) {
+          try {
+            const datesText = await driveClient.downloadTextFile(dFile.id);
+            const driveDates = JSON.parse(datesText);
+            if (typeof driveDates === 'object' && driveDates !== null) {
+              this.state.itemAddedDates = { ...driveDates, ...this.state.itemAddedDates };
+            }
+          } catch (e) {
+            console.warn("Aviso ao ler added_dates.json do Drive:", e);
           }
-        } catch (e) {
-          console.warn("Aviso ao ler added_dates.json do Drive:", e);
         }
       }
+
+      // Garantir mesclagem do histórico base fornecido pelo usuário e salvar no Drive
+      this.ensureSeedHistoryAndDates();
+      await this.saveHistory();
+      await this.saveAddedDates();
 
       const listFile = allFiles.find(f => f.name.toLowerCase() === this.config.listFileName.toLowerCase());
       if (listFile) {
