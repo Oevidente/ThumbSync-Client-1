@@ -5,6 +5,7 @@
  */
 
 import { classifyGame, loadMappings } from './gameClassifier.js';
+import { firebaseService } from './firebaseService.js';
 
 // --- CONFIGURAÇÃO DE CONTAS ADMINISTRADORAS ---
 export const ADMIN_EMAILS = [
@@ -325,7 +326,10 @@ class ThumbSyncApp {
       historySearchQuery: '',
       historyFileId: null,
       datesFileId: null,
-      emersonAccountsFileId: null
+      emersonAccountsFileId: null,
+
+      // Database status (Firebase as primary, Drive as backup/fallback)
+      activeDatabase: 'Firebase'
     };
 
     this.config = {
@@ -357,6 +361,7 @@ class ThumbSyncApp {
       });
 
     this.loadStateFromStorage();
+    this.loadDataFromFirebase();
     this.initGISAutomatic();
 
     // Fallback listeners para expiração de token
@@ -427,6 +432,15 @@ class ThumbSyncApp {
   async saveEmersonAccounts() {
     const saved = this.getEmersonAccounts();
     localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(saved));
+
+    // Sincronização Dupla: Firebase Firestore
+    try {
+      const fbOk = await firebaseService.saveData('emerson_accounts', { items: saved });
+      if (fbOk) this.state.activeDatabase = 'Firebase';
+    } catch (e) {
+      console.warn("Erro ao salvar emerson_accounts.json no Firebase:", e);
+    }
+
     if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
       try {
         const fileId = await driveClient.saveTextFile(
@@ -557,6 +571,75 @@ class ThumbSyncApp {
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
     localStorage.setItem('thumbsync_filter_tag', this.state.filterTag || 'todos');
     localStorage.setItem('thumbsync_filter_date', this.state.filterDate || 'recent');
+  }
+
+  async loadDataFromFirebase() {
+    try {
+      const data = await firebaseService.loadAllData();
+      if (data && firebaseService.getStatus().connected) {
+        let loadedAny = false;
+        if (data.lista && typeof data.lista.content === 'string' && data.lista.content.trim().length > 0) {
+          this.state.listContent = data.lista.content;
+          loadedAny = true;
+        }
+        if (data.tags && data.tags.data && Object.keys(data.tags.data).length > 0) {
+          this.state.customTags = { ...this.state.customTags, ...data.tags.data };
+          loadedAny = true;
+        }
+        if (data.history && Array.isArray(data.history.items) && data.history.items.length > 0) {
+          this.mergeDriveHistory(data.history.items);
+          loadedAny = true;
+        }
+        if (data.dates && data.dates.data && Object.keys(data.dates.data).length > 0) {
+          this.state.itemAddedDates = { ...this.state.itemAddedDates, ...data.dates.data };
+          loadedAny = true;
+        }
+        if (data.emerson && Array.isArray(data.emerson.items) && data.emerson.items.length > 0) {
+          const local = this.getEmersonAccounts();
+          const combined = Array.from(new Set([...local, ...data.emerson.items].map(a => a.toLowerCase().trim()))).filter(Boolean);
+          localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combined));
+          loadedAny = true;
+        }
+
+        this.state.activeDatabase = 'Firebase';
+        this.addLog("Dados sincronizados com o Firebase Firestore.");
+        this.saveStateToStorage();
+        this.syncLocalCatalog();
+        this.render();
+        return loadedAny;
+      } else {
+        this.state.activeDatabase = 'Google Drive (Fallback)';
+        this.render();
+        return false;
+      }
+    } catch (e) {
+      console.warn("Aviso ao carregar dados do Firebase:", e);
+      this.state.activeDatabase = 'Google Drive (Fallback)';
+      this.render();
+      return false;
+    }
+  }
+
+  async pushAllToFirebase() {
+    try {
+      const p1 = firebaseService.saveData('lista', { content: this.state.listContent || '' });
+      const p2 = firebaseService.saveData('tags', { data: this.state.customTags || {} });
+      const p3 = firebaseService.saveData('history', { items: this.state.historyItems || [] });
+      const p4 = firebaseService.saveData('dates', { data: this.state.itemAddedDates || {} });
+      const p5 = firebaseService.saveData('emerson_accounts', { items: this.getEmersonAccounts() || [] });
+
+      const results = await Promise.all([p1, p2, p3, p4, p5]);
+      if (results.every(r => r === true)) {
+        this.state.activeDatabase = 'Firebase';
+        this.addLog("Todos os 5 arquivos foram sincronizados no Firebase Firestore.");
+      } else {
+        this.state.activeDatabase = 'Google Drive (Fallback)';
+        this.addLog("Aviso: Falha parcial no Firebase. O Google Drive está operando como BD de fallback.");
+      }
+    } catch (e) {
+      console.warn("Erro ao sincronizar dados com o Firebase:", e);
+      this.state.activeDatabase = 'Google Drive (Fallback)';
+    }
   }
 
   ensureSeedHistoryAndDates() {
@@ -758,6 +841,15 @@ class ThumbSyncApp {
 
   async saveAddedDates() {
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
+
+    // Sincronização Dupla: Firebase Firestore
+    try {
+      const fbOk = await firebaseService.saveData('dates', { data: this.state.itemAddedDates || {} });
+      if (fbOk) this.state.activeDatabase = 'Firebase';
+    } catch (e) {
+      console.warn("Erro ao salvar added_dates.json no Firebase:", e);
+    }
+
     if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
       try {
         const fileId = await driveClient.saveTextFile(
@@ -777,6 +869,15 @@ class ThumbSyncApp {
 
   async saveHistory() {
     localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
+
+    // Sincronização Dupla: Firebase Firestore
+    try {
+      const fbOk = await firebaseService.saveData('history', { items: this.state.historyItems || [] });
+      if (fbOk) this.state.activeDatabase = 'Firebase';
+    } catch (e) {
+      console.warn("Erro ao salvar historico.json no Firebase:", e);
+    }
+
     if (driveClient.isAuthenticated()) {
       try {
         if (!this.state.thumbsFolderId) {
@@ -1354,6 +1455,9 @@ class ThumbSyncApp {
       localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combinedAccounts));
       await this.saveEmersonAccounts();
 
+      // Sincronizar todos os dados atualizados para o Firebase Firestore
+      await this.pushAllToFirebase();
+
       this.saveStateToStorage();
       this.syncLocalCatalog();
       this.addLog("Sincronização com o Google Drive concluída.");
@@ -1920,6 +2024,14 @@ class ThumbSyncApp {
     this.state.customTags[itemId] = newTag;
     this.saveStateToStorage();
 
+    // Sincronização Dupla: Firebase Firestore
+    try {
+      const fbOk = await firebaseService.saveData('tags', { data: this.state.customTags });
+      if (fbOk) this.state.activeDatabase = 'Firebase';
+    } catch (e) {
+      console.warn("Erro ao salvar tag no Firebase:", e);
+    }
+
     this.state.isSavingTag = true;
     this.renderActiveTab();
 
@@ -2109,6 +2221,20 @@ class ThumbSyncApp {
     try {
       this.state.listContent = newContent;
       this.saveStateToStorage();
+
+      // Sincronização Dupla: Firebase Firestore
+      try {
+        const fbOk = await firebaseService.saveData('lista', { content: newContent });
+        if (fbOk) {
+          this.state.activeDatabase = 'Firebase';
+          this.addLog(`lista.txt atualizada e sincronizada no Firebase Firestore.`);
+        } else {
+          this.state.activeDatabase = 'Google Drive (Fallback)';
+        }
+      } catch (e) {
+        console.warn("Erro ao salvar lista no Firebase:", e);
+        this.state.activeDatabase = 'Google Drive (Fallback)';
+      }
 
       if (driveClient.isAuthenticated() && this.state.listFileId) {
         this.addLog(`Escrevendo alterações no arquivo lista.txt do Google Drive...`);
@@ -4602,6 +4728,83 @@ class ThumbSyncApp {
         </div>
 
         <div class="space-y-6">
+          <!-- Card de Indicador do Banco de Dados Principal vs Fallback -->
+          <div class="rounded-3xl bg-white/[0.015] border border-white/[0.05] p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl ${this.state.activeDatabase === 'Firebase' ? 'bg-amber-500/10 border border-amber-500/20 text-amber-400' : 'bg-blue-500/10 border border-blue-500/20 text-blue-400'} flex items-center justify-center shadow-sm">
+                  <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+                  </svg>
+                </div>
+                <div>
+                  <h3 class="text-xs font-black text-white">Banco de Dados em Uso (BD)</h3>
+                  <p class="text-[10px] text-zinc-500 font-semibold">Mecanismo de leitura e sincronização de dados</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full ${this.state.activeDatabase === 'Firebase' ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-400 shadow-[0_0_8px_#fbbf24]'}"></span>
+                <span class="text-xs font-bold text-white">
+                  ${this.state.activeDatabase === 'Firebase' ? 'Firebase Firestore' : 'Google Drive (Fallback)'}
+                </span>
+              </div>
+            </div>
+
+            <div class="bg-neutral-900/60 border border-white/[0.04] p-4 rounded-xl leading-relaxed space-y-3">
+              <div class="flex items-center justify-between border-b border-white/5 pb-2">
+                <span class="text-xs font-bold text-zinc-300">Modo de Operação:</span>
+                <span class="text-[10px] font-mono font-bold ${this.state.activeDatabase === 'Firebase' ? 'text-emerald-400' : 'text-amber-400'}">
+                  ${this.state.activeDatabase === 'Firebase' ? '🟢 PRIMÁRIO: Firebase Firestore' : '🟠 CONTINGÊNCIA: Drive (Fallback)'}
+                </span>
+              </div>
+
+              <p class="text-[11px] text-zinc-400 leading-relaxed">
+                ${this.state.activeDatabase === 'Firebase' 
+                  ? 'O sistema está lendo os dados do <strong class="text-amber-300">Firebase Firestore</strong> (banco principal) e realizando a <strong class="text-blue-300">Sincronização Dupla</strong> no seu Google Drive como backup contínuo.' 
+                  : 'O Firebase Firestore está inativo ou inacessível no momento. O sistema alternou automaticamente para o <strong class="text-amber-300">Google Drive como Banco de Dados de Contingência</strong>.'}
+              </p>
+
+              <!-- Grid de Mapeamento das 5 Entidades do Banco de Dados -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg">
+                  <span class="text-xs">📄</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Demanda de Jogos</p>
+                    <p class="text-[9px] text-zinc-500 truncate">lista.txt</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg">
+                  <span class="text-xs">🏷️</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Tags Personalizadas</p>
+                    <p class="text-[9px] text-zinc-500 truncate">tags.json</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg">
+                  <span class="text-xs">📜</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Histórico de Concluídos</p>
+                    <p class="text-[9px] text-zinc-500 truncate">historico.json</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg">
+                  <span class="text-xs">📅</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Datas de Adição</p>
+                    <p class="text-[9px] text-zinc-500 truncate">added_dates.json</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg sm:col-span-2">
+                  <span class="text-xs">👤</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Contas Mapeadas (Acesso Emerson)</p>
+                    <p class="text-[9px] text-zinc-500 truncate">emerson_accounts.json</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Google Login Card in Settings for Mobile & Desktop -->
           <div class="rounded-3xl bg-white/[0.015] border border-white/[0.05] p-6 space-y-4">
             <div class="flex items-center justify-between">
