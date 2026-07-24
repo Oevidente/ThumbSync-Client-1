@@ -838,6 +838,80 @@ class ThumbSyncApp {
     }
   }
 
+  async handleImportHistoryFiles(files) {
+    if (!files || files.length === 0) return;
+    const initialCount = (this.state.historyItems || []).length;
+    let filesProcessed = 0;
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      try {
+        const text = await file.text();
+        let itemsToMerge = [];
+
+        // 1. Tentar parsear como JSON
+        try {
+          const json = JSON.parse(text);
+          if (Array.isArray(json)) {
+            itemsToMerge = json;
+          } else if (json && typeof json === 'object') {
+            if (Array.isArray(json.history)) itemsToMerge = json.history;
+            else if (Array.isArray(json.items)) itemsToMerge = json.items;
+            else if (Array.isArray(json.data)) itemsToMerge = json.data;
+            else if (json.displayName || json.providerName) itemsToMerge = [json];
+          }
+        } catch (jsonErr) {
+          // 2. Se falhar o JSON, parsear como TXT (linha por linha)
+          const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+          lines.forEach(line => {
+            if (line.startsWith('#') || line.startsWith('//')) return;
+
+            let providerName = 'Geral';
+            let displayName = line;
+
+            const bracketMatch = line.match(/^\[(.*?)\]\s*(.*)$/);
+            if (bracketMatch) {
+              providerName = bracketMatch[1].trim() || 'Geral';
+              displayName = bracketMatch[2].trim();
+            } else if (line.includes(' - ')) {
+              const parts = line.split(' - ');
+              providerName = parts[0].trim();
+              displayName = parts.slice(1).join(' - ').trim();
+            } else if (line.includes(': ')) {
+              const parts = line.split(': ');
+              providerName = parts[0].trim();
+              displayName = parts.slice(1).join(': ').trim();
+            }
+
+            if (displayName) {
+              itemsToMerge.push({
+                displayName,
+                providerName,
+                isHistoryItem: true
+              });
+            }
+          });
+        }
+
+        if (itemsToMerge.length > 0) {
+          this.mergeDriveHistory(itemsToMerge);
+          filesProcessed++;
+        }
+      } catch (err) {
+        console.warn(`Erro ao ler/processar arquivo ${file.name}:`, err);
+      }
+    }
+
+    this.ensureSeedHistoryAndDates();
+    await this.saveHistory();
+
+    const finalCount = (this.state.historyItems || []).length;
+    const addedCount = Math.max(0, finalCount - initialCount);
+
+    alert(`🎉 Importação de Histórico Concluída!\n\n• Arquivo(s) lido(s) com sucesso: ${filesProcessed}\n• Novos jogos adicionados: ${addedCount}\n• Total no histórico agora: ${finalCount}\n\nTodas as informações foram mescladas sem criar duplicatas e já foram salvas e enviadas ao Google Drive!`);
+    this.render();
+  }
+
   async syncHistoryFromDrive() {
     if (!driveClient.isAuthenticated()) return;
     try {
@@ -3888,10 +3962,45 @@ class ThumbSyncApp {
             </div>
             <p class="text-zinc-500 text-xs mt-1">Jogos que foram marcados com miniatura (.webp) e removidos do Mural de Demandas, organizados por dia de adição.</p>
           </div>
-          <span class="px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-bold shrink-0">
-            ${historyList.length} ${historyList.length === 1 ? 'jogo concluído' : 'jogos concluídos'}
-          </span>
+          <div class="flex items-center gap-2 shrink-0">
+            ${this.isAdmin() ? `
+              <input type="file" id="input-import-history-json" accept=".json,.txt,application/json,text/plain" multiple class="hidden" />
+              <button id="btn-import-history-json" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 hover:bg-amber-500/20 transition-all text-xs font-bold cursor-pointer" title="Importar arquivo(s) JSON ou TXT de histórico">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                </svg>
+                <span>Importar JSON/TXT</span>
+              </button>
+            ` : ''}
+            <span class="px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-bold shrink-0">
+              ${historyList.length} ${historyList.length === 1 ? 'jogo concluído' : 'jogos concluídos'}
+            </span>
+          </div>
         </div>
+
+        ${this.isAdmin() ? `
+          <div class="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-amber-300 text-xs shadow-lg shadow-amber-500/5">
+            <div class="flex items-start gap-3">
+              <div class="w-8 h-8 rounded-xl bg-amber-500/20 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
+                <svg class="w-4.5 h-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                </svg>
+              </div>
+              <div>
+                <h4 class="font-extrabold text-white text-xs">Painel de Administrador: Fazer Upload de Histórico (.json, .txt)</h4>
+                <p class="text-amber-200/80 text-[11px] mt-0.5 leading-relaxed">
+                  Se você possui arquivos de histórico salvos no computador (como <code class="bg-black/30 px-1 py-0.5 rounded text-amber-300 font-mono">untitled.json</code>, <code class="bg-black/30 px-1 py-0.5 rounded text-amber-300 font-mono">historico.json</code> ou <code class="bg-black/30 px-1 py-0.5 rounded text-amber-300 font-mono">lista.txt</code>), clique no botão ao lado para enviá-los. Os jogos serão adicionados ao histórico automaticamente <strong>sem duplicatas</strong>.
+                </p>
+              </div>
+            </div>
+            <button id="btn-import-history-banner" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-xs transition-colors shrink-0 cursor-pointer flex items-center gap-1.5">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+              </svg>
+              <span>Selecionar Arquivos (.JSON / .TXT)</span>
+            </button>
+          </div>
+        ` : ''}
 
         ${historyList.length === 0 ? `
           <div class="py-16 text-center space-y-3 bg-white/[0.01] border border-white/[0.04] rounded-3xl p-8">
@@ -3985,6 +4094,26 @@ class ThumbSyncApp {
     if (btnBack) {
       btnBack.addEventListener('click', () => {
         this.setActiveTab('list_manager');
+      });
+    }
+
+    // Event listeners para upload de JSON de Histórico (Administrador)
+    const btnImportHeader = container.querySelector('#btn-import-history-json');
+    const btnImportBanner = container.querySelector('#btn-import-history-banner');
+    const inputImport = container.querySelector('#input-import-history-json');
+
+    if (inputImport) {
+      if (btnImportHeader) {
+        btnImportHeader.addEventListener('click', () => inputImport.click());
+      }
+      if (btnImportBanner) {
+        btnImportBanner.addEventListener('click', () => inputImport.click());
+      }
+      inputImport.addEventListener('change', async (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          await this.handleImportHistoryFiles(e.target.files);
+          e.target.value = '';
+        }
       });
     }
 

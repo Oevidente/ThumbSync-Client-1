@@ -25,7 +25,7 @@ export async function loadMappings() {
       }
     }
   } catch (e) {
-    console.error("Erro ao carregar data.csv", e);
+    console.warn("Aviso ao carregar data.csv:", e);
   }
 
   // Carrega regras de palavras-chave
@@ -35,7 +35,7 @@ export async function loadMappings() {
       keywordRulesCache = await res.json();
     }
   } catch (e) {
-    console.error("Erro ao carregar keyword_rules.json", e);
+    console.warn("Aviso ao carregar keyword_rules.json:", e);
   }
 }
 
