@@ -5,13 +5,6 @@
  */
 
 import { classifyGame, loadMappings } from './gameClassifier.js';
-import {
-  getFirebaseDoc,
-  setFirebaseDoc,
-  listenFirebaseDoc,
-  loadAllFromFirebase
-} from './firebase.js';
-import customLogos from './custom_logos.js';
 
 // --- CONFIGURAÇÃO DE CONTAS ADMINISTRADORAS ---
 export const ADMIN_EMAILS = [
@@ -348,11 +341,22 @@ class ThumbSyncApp {
     this.observers = [];
 
     this.addLog("Inicializando módulo ThumbSync...");
-    this.state.customLogos = customLogos || {};
-    this.addLog("Branding e logos de provedores adicionais aplicados ao catálogo.");
+    this.state.customLogos = {};
+    fetch('./custom_logos.json')
+      .then(res => {
+        if (!res.ok) throw new Error("Falha ao obter custom_logos.json");
+        return res.json();
+      })
+      .then(data => {
+        this.state.customLogos = data;
+        this.addLog("Branding e logos de provedores adicionais aplicados ao catálogo.");
+        this.render();
+      })
+      .catch(err => {
+        console.error("Erro carregando logos de fornecedores:", err);
+      });
 
     this.loadStateFromStorage();
-    this.initFirebaseData();
     this.initGISAutomatic();
 
     // Fallback listeners para expiração de token
@@ -365,113 +369,6 @@ class ThumbSyncApp {
 
     // Smart Sync Strategy: Sincronização inteligente sem estourar cotas da API do Google Drive
     this.startSmartSync();
-  }
-
-  async initFirebaseData() {
-    this.addLog("Inicializando dados com o Firebase Firestore...");
-    try {
-      const fbData = await loadAllFromFirebase();
-      let updatedAny = false;
-
-      // 1. lista.txt
-      if (fbData.listContent) {
-        this.state.listContent = fbData.listContent;
-        localStorage.setItem('thumbsync_cached_list_content', fbData.listContent);
-        updatedAny = true;
-      } else if (this.state.listContent) {
-        setFirebaseDoc('lista', { content: this.state.listContent });
-      }
-
-      // 2. customTags
-      if (fbData.customTags && Object.keys(fbData.customTags).length > 0) {
-        this.state.customTags = { ...this.state.customTags, ...fbData.customTags };
-        localStorage.setItem('thumbsync_custom_tags', JSON.stringify(this.state.customTags));
-        updatedAny = true;
-      } else if (this.state.customTags && Object.keys(this.state.customTags).length > 0) {
-        setFirebaseDoc('tags', { tags: this.state.customTags });
-      }
-
-      // 3. historyItems
-      if (Array.isArray(fbData.historyItems) && fbData.historyItems.length > 0) {
-        this.mergeDriveHistory(fbData.historyItems);
-        updatedAny = true;
-      } else if (Array.isArray(this.state.historyItems) && this.state.historyItems.length > 0) {
-        setFirebaseDoc('history', { items: this.state.historyItems });
-      }
-
-      // 4. itemAddedDates
-      if (fbData.itemAddedDates && Object.keys(fbData.itemAddedDates).length > 0) {
-        this.state.itemAddedDates = { ...this.state.itemAddedDates, ...fbData.itemAddedDates };
-        localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates));
-        updatedAny = true;
-      } else if (this.state.itemAddedDates && Object.keys(this.state.itemAddedDates).length > 0) {
-        setFirebaseDoc('dates', { dates: this.state.itemAddedDates });
-      }
-
-      // 5. emersonAccounts
-      if (Array.isArray(fbData.emersonAccounts) && fbData.emersonAccounts.length > 0) {
-        const localAccounts = this.getEmersonAccounts();
-        const combined = Array.from(new Set([...localAccounts, ...fbData.emersonAccounts])).filter(Boolean);
-        localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combined));
-        updatedAny = true;
-      } else {
-        const localAccounts = this.getEmersonAccounts();
-        if (localAccounts.length > 0) {
-          setFirebaseDoc('emerson_accounts', { accounts: localAccounts });
-        }
-      }
-
-      if (updatedAny) {
-        this.syncLocalCatalog();
-        this.render();
-      }
-
-      this.addLog("Sincronização Firebase Firestore ativa.");
-
-      // Escuta atualizações em tempo real do Firebase
-      listenFirebaseDoc('lista', (data) => {
-        if (data && data.content && data.content !== this.state.listContent) {
-          this.state.listContent = data.content;
-          localStorage.setItem('thumbsync_cached_list_content', data.content);
-          this.syncLocalCatalog();
-          this.render();
-        }
-      });
-
-      listenFirebaseDoc('tags', (data) => {
-        if (data && data.tags) {
-          this.state.customTags = { ...this.state.customTags, ...data.tags };
-          localStorage.setItem('thumbsync_custom_tags', JSON.stringify(this.state.customTags));
-          this.render();
-        }
-      });
-
-      listenFirebaseDoc('history', (data) => {
-        if (data && Array.isArray(data.items)) {
-          this.mergeDriveHistory(data.items);
-          this.syncLocalCatalog();
-          this.render();
-        }
-      });
-
-      listenFirebaseDoc('dates', (data) => {
-        if (data && data.dates) {
-          this.state.itemAddedDates = { ...this.state.itemAddedDates, ...data.dates };
-          localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates));
-        }
-      });
-
-      listenFirebaseDoc('emerson_accounts', (data) => {
-        if (data && Array.isArray(data.accounts)) {
-          const localAccounts = this.getEmersonAccounts();
-          const combined = Array.from(new Set([...localAccounts, ...data.accounts])).filter(Boolean);
-          localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combined));
-        }
-      });
-
-    } catch (err) {
-      console.warn("Aviso ao conectar ao Firebase no arranque:", err);
-    }
   }
 
   /**
@@ -530,7 +427,6 @@ class ThumbSyncApp {
   async saveEmersonAccounts() {
     const saved = this.getEmersonAccounts();
     localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(saved));
-    setFirebaseDoc('emerson_accounts', { accounts: saved });
     if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
       try {
         const fileId = await driveClient.saveTextFile(
@@ -862,7 +758,6 @@ class ThumbSyncApp {
 
   async saveAddedDates() {
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
-    setFirebaseDoc('dates', { dates: this.state.itemAddedDates || {} });
     if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
       try {
         const fileId = await driveClient.saveTextFile(
@@ -882,7 +777,6 @@ class ThumbSyncApp {
 
   async saveHistory() {
     localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
-    setFirebaseDoc('history', { items: this.state.historyItems || [] });
     if (driveClient.isAuthenticated()) {
       try {
         if (!this.state.thumbsFolderId) {
@@ -1460,13 +1354,6 @@ class ThumbSyncApp {
       localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combinedAccounts));
       await this.saveEmersonAccounts();
 
-      // Sincroniza estado completo do Drive para o Firebase
-      setFirebaseDoc('lista', { content: this.state.listContent });
-      setFirebaseDoc('tags', { tags: this.state.customTags || {} });
-      setFirebaseDoc('history', { items: this.state.historyItems || [] });
-      setFirebaseDoc('dates', { dates: this.state.itemAddedDates || {} });
-      setFirebaseDoc('emerson_accounts', { accounts: combinedAccounts });
-
       this.saveStateToStorage();
       this.syncLocalCatalog();
       this.addLog("Sincronização com o Google Drive concluída.");
@@ -1550,17 +1437,6 @@ class ThumbSyncApp {
    * modificações concorrentes feitas por outros usuários (prevenindo a ressurreição de dados).
    */
   async fetchLatestListContent() {
-    try {
-      const fbData = await getFirebaseDoc('lista');
-      if (fbData && fbData.content) {
-        this.state.listContent = fbData.content;
-        this.saveStateToStorage();
-        this.syncLocalCatalog();
-      }
-    } catch (e) {
-      console.warn("Erro ao buscar lista do Firebase:", e);
-    }
-
     if (driveClient.isAuthenticated()) {
       try {
         let fileId = this.state.listFileId;
@@ -1578,7 +1454,6 @@ class ThumbSyncApp {
             this.state.listContent = latestText;
             this.saveStateToStorage();
             this.syncLocalCatalog();
-            setFirebaseDoc('lista', { content: latestText });
           }
         }
       } catch (err) {
@@ -2045,8 +1920,6 @@ class ThumbSyncApp {
     this.state.customTags[itemId] = newTag;
     this.saveStateToStorage();
 
-    setFirebaseDoc('tags', { tags: this.state.customTags });
-
     this.state.isSavingTag = true;
     this.renderActiveTab();
 
@@ -2236,9 +2109,6 @@ class ThumbSyncApp {
     try {
       this.state.listContent = newContent;
       this.saveStateToStorage();
-
-      // Dual sync: Salva no Firebase instantaneamente
-      setFirebaseDoc('lista', { content: newContent });
 
       if (driveClient.isAuthenticated() && this.state.listFileId) {
         this.addLog(`Escrevendo alterações no arquivo lista.txt do Google Drive...`);
