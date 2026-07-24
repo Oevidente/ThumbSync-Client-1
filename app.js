@@ -324,7 +324,8 @@ class ThumbSyncApp {
       muralSubTab: 'active',
       historySearchQuery: '',
       historyFileId: null,
-      datesFileId: null
+      datesFileId: null,
+      emersonAccountsFileId: null
     };
 
     this.config = {
@@ -407,18 +408,39 @@ class ThumbSyncApp {
     return this.state.googleUser?.emailAddress || localStorage.getItem('thumbsync_user_email') || '';
   }
 
-  registerEmersonAccount(email) {
+  async registerEmersonAccount(email) {
     if (!email) return;
     try {
-      const saved = JSON.parse(localStorage.getItem('thumbsync_emerson_accounts') || '[]');
+      const saved = this.getEmersonAccounts();
       const lower = email.toLowerCase().trim();
       const isAdminEmail = ADMIN_EMAILS.map(e => e.toLowerCase()).includes(lower);
       if (!isAdminEmail && !saved.includes(lower)) {
         saved.push(lower);
         localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(saved));
+        await this.saveEmersonAccounts();
       }
     } catch (e) {
       console.error("Erro ao registrar conta de Emerson:", e);
+    }
+  }
+
+  async saveEmersonAccounts() {
+    const saved = this.getEmersonAccounts();
+    localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(saved));
+    if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
+      try {
+        const fileId = await driveClient.saveTextFile(
+          'emerson_accounts.json',
+          JSON.stringify(saved, null, 2),
+          this.state.thumbsFolderId,
+          this.state.emersonAccountsFileId
+        );
+        if (fileId) {
+          this.state.emersonAccountsFileId = fileId;
+        }
+      } catch (e) {
+        console.warn("Erro ao salvar emerson_accounts.json no Drive:", e);
+      }
     }
   }
 
@@ -1165,34 +1187,34 @@ class ThumbSyncApp {
       }
 
       // Sincronizar Mapeamento de Contas do Perfil Emerson (emerson_accounts.json)
-      const emersonAccountsFile = allFiles.find(f => f.name.toLowerCase() === 'emerson_accounts.json');
+      const emersonAccountsFiles = allFiles.filter(f => f.name.toLowerCase() === 'emerson_accounts.json');
       let driveEmersonAccounts = [];
-      if (emersonAccountsFile) {
-        try {
-          const content = await driveClient.downloadTextFile(emersonAccountsFile.id);
-          const parsed = JSON.parse(content);
-          if (Array.isArray(parsed)) driveEmersonAccounts = parsed;
-        } catch (e) {
-          console.warn("Aviso ao ler emerson_accounts.json do Drive:", e);
+      if (emersonAccountsFiles.length > 0) {
+        emersonAccountsFiles.sort((a, b) => new Date(b.modifiedTime || 0) - new Date(a.modifiedTime || 0));
+        this.state.emersonAccountsFileId = emersonAccountsFiles[0].id;
+
+        for (const eFile of emersonAccountsFiles) {
+          try {
+            const content = await driveClient.downloadTextFile(eFile.id);
+            const parsed = JSON.parse(content);
+            if (Array.isArray(parsed)) {
+              driveEmersonAccounts.push(...parsed);
+            }
+          } catch (e) {
+            console.warn("Aviso ao ler emerson_accounts.json do Drive:", e);
+          }
         }
       }
 
       const currentEmail = (this.getUserEmail()).toLowerCase().trim();
       if (currentEmail && !ADMIN_EMAILS.map(e => e.toLowerCase()).includes(currentEmail)) {
-        this.registerEmersonAccount(currentEmail);
+        await this.registerEmersonAccount(currentEmail);
       }
 
       const localEmersonAccounts = this.getEmersonAccounts();
       const combinedAccounts = Array.from(new Set([...localEmersonAccounts, ...driveEmersonAccounts].map(a => a.toLowerCase().trim()))).filter(Boolean);
       localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combinedAccounts));
-
-      if (combinedAccounts.length > driveEmersonAccounts.length || !emersonAccountsFile) {
-        try {
-          await driveClient.saveTextFile('emerson_accounts.json', JSON.stringify(combinedAccounts, null, 2), folderId);
-        } catch (e) {
-          console.warn("Não foi possível salvar emerson_accounts.json no Drive:", e);
-        }
-      }
+      await this.saveEmersonAccounts();
 
       this.saveStateToStorage();
       this.syncLocalCatalog();
