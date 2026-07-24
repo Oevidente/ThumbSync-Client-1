@@ -695,11 +695,14 @@ class ThumbSyncApp {
     this.state.itemAddedDates = { ...seedAddedDates, ...this.state.itemAddedDates };
 
     if (!this.state.historyItems) this.state.historyItems = [];
-    const map = new Map(this.state.historyItems.map(item => [item.id, item]));
+    const map = new Map();
+    // 1. Integrar todos os itens base do histórico original
     seedHistoryItems.forEach(item => {
-      if (!map.has(item.id)) {
-        map.set(item.id, item);
-      }
+      if (item && item.id) map.set(item.id, item);
+    });
+    // 2. Preservar e integrar os itens acumulados (locais ou vindos do Drive)
+    this.state.historyItems.forEach(item => {
+      if (item && item.id) map.set(item.id, item);
     });
     this.state.historyItems = Array.from(map.values());
 
@@ -776,11 +779,14 @@ class ThumbSyncApp {
 
   async saveHistory() {
     localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
-    if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
+    if (driveClient.isAuthenticated()) {
       try {
+        if (!this.state.thumbsFolderId) {
+          this.state.thumbsFolderId = await driveClient.findOrCreateFolder(this.config.folderName);
+        }
         const fileId = await driveClient.saveTextFile(
           this.config.historyFileName,
-          JSON.stringify(this.state.historyItems, null, 2),
+          JSON.stringify(this.state.historyItems || [], null, 2),
           this.state.thumbsFolderId,
           this.state.historyFileId
         );
@@ -796,16 +802,49 @@ class ThumbSyncApp {
   mergeDriveHistory(driveHistory) {
     if (!Array.isArray(driveHistory)) return;
     const map = new Map();
-    (this.state.historyItems || []).forEach(item => {
-      map.set(item.id, item);
-    });
+    // 1. Inserir primeiro o histórico vindo do Google Drive (fonte de verdade entre dispositivos)
     driveHistory.forEach(item => {
-      if (!map.has(item.id)) {
+      if (item && item.id) {
+        map.set(item.id, item);
+      }
+    });
+    // 2. Mesclar itens locais que porventura ainda não estejam no Drive
+    (this.state.historyItems || []).forEach(item => {
+      if (item && item.id && !map.has(item.id)) {
         map.set(item.id, item);
       }
     });
     this.state.historyItems = Array.from(map.values());
     localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems));
+  }
+
+  async syncHistoryFromDrive() {
+    if (!driveClient.isAuthenticated()) return;
+    try {
+      if (!this.state.thumbsFolderId) {
+        this.state.thumbsFolderId = await driveClient.findOrCreateFolder(this.config.folderName);
+      }
+      if (this.state.thumbsFolderId) {
+        const files = await driveClient.listFilesInFolder(this.state.thumbsFolderId);
+        const historyFiles = files.filter(f => f.name.toLowerCase() === this.config.historyFileName.toLowerCase());
+        if (historyFiles.length > 0) {
+          historyFiles.sort((a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0));
+          this.state.historyFileId = historyFiles[historyFiles.length - 1].id;
+          for (const hFile of historyFiles) {
+            try {
+              const historyText = await driveClient.downloadTextFile(hFile.id);
+              const driveHistory = JSON.parse(historyText);
+              if (Array.isArray(driveHistory)) {
+                this.mergeDriveHistory(driveHistory);
+              }
+            } catch (e) {}
+          }
+          this.render();
+        }
+      }
+    } catch (err) {
+      console.warn("Erro ao sincronizar histórico direto do Drive:", err);
+    }
   }
 
   async addItemsToHistory(items) {
@@ -1130,9 +1169,9 @@ class ThumbSyncApp {
       const historyFiles = allFiles.filter(f => f.name.toLowerCase() === this.config.historyFileName.toLowerCase());
       if (historyFiles.length > 0) {
         this.addLog(`Sincronizando histórico do Drive (${historyFiles.length} arquivo(s)...)`);
-        // Ordenar por data de modificação mais recente
-        historyFiles.sort((a, b) => new Date(b.modifiedTime || 0) - new Date(a.modifiedTime || 0));
-        this.state.historyFileId = historyFiles[0].id;
+        // Ordenar do mais antigo para o mais recente para que o mais recente prevaleça ao mesclar
+        historyFiles.sort((a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0));
+        this.state.historyFileId = historyFiles[historyFiles.length - 1].id;
 
         for (const hFile of historyFiles) {
           try {
@@ -5150,6 +5189,7 @@ class ThumbSyncApp {
         btnSubtabHistory.addEventListener('click', () => {
           this.state.muralSubTab = 'history';
           this.renderActiveTab();
+          this.syncHistoryFromDrive();
         });
       }
 
@@ -5158,6 +5198,7 @@ class ThumbSyncApp {
         btnViewHistory.addEventListener('click', () => {
           this.state.muralSubTab = 'history';
           this.renderActiveTab();
+          this.syncHistoryFromDrive();
         });
       }
 
