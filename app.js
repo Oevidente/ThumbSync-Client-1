@@ -2830,7 +2830,7 @@ class ThumbSyncApp {
     const showOnboarding = !this.state.hasSeenOnboarding;
 
     root.innerHTML = `
-      <div id="app-container" class="flex h-screen w-screen overflow-hidden text-[#f4f4f5] select-none font-sans bg-[#0c0c0e]">
+      <div id="app-container" class="flex h-screen h-[100dvh] w-full overflow-hidden text-[#f4f4f5] select-none font-sans bg-[#0c0c0e]">
 
         ${showOnboarding ? `
         <div id="onboarding-overlay" class="fixed inset-0 z-[10000] bg-black/80 backdrop-blur-md flex items-center justify-center transition-opacity duration-300">
@@ -3195,8 +3195,8 @@ class ThumbSyncApp {
           </div>
 
           <!-- TAB CONTENT DISPLAY FRAME -->
-          <div class="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 pb-20 md:pb-8 custom-scrollbar relative z-0 h-full w-full">
-            <div id="tab-content" class="h-full w-full"></div>
+          <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 md:p-8 pb-32 lg:pb-12 custom-scrollbar relative z-0 w-full">
+            <div id="tab-content" class="w-full"></div>
           </div>
         </main>
 
