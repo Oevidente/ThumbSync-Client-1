@@ -11,7 +11,7 @@ import {
   listenFirebaseDoc,
   loadAllFromFirebase
 } from './firebase.js';
-import customLogos from './custom_logos.json';
+import customLogos from './custom_logos.js';
 
 // --- CONFIGURAÇÃO DE CONTAS ADMINISTRADORAS ---
 export const ADMIN_EMAILS = [
