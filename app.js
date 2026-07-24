@@ -1594,7 +1594,7 @@ class ThumbSyncApp {
 
   calculateCompletionEstimate(pendingCount) {
     if (pendingCount <= 0) {
-      return { dateStr: "Tudo em dia! 🎉" };
+      return { dateStr: "Tudo em dia!" };
     }
 
     const maxGamesPerDay = 20;
@@ -2862,7 +2862,7 @@ class ThumbSyncApp {
                   <span class="w-6 h-6 rounded-full bg-blue-500/20 text-blue-500 flex items-center justify-center shrink-0 font-bold text-xs mt-0.5">2</span>
                   <div>
                     <strong class="text-white text-xs block mb-1">Miniaturas</strong>
-                    <span class="text-zinc-500 text-[10px] leading-relaxed block">Arraste imagens .webp na tela de Miniaturas. O ThumbSync fará upload direto para seu Drive.</span>
+                    <span class="text-zinc-500 text-[10px] leading-relaxed block">Arraste imagens .webp na tela de Miniaturas. O ThumbSync fará a sincronização direta com seu Drive.</span>
                   </div>
                 </div>
               </div>
@@ -2944,7 +2944,7 @@ class ThumbSyncApp {
             "
             onmouseover="this.style.background='#d97706';this.style.transform='translateY(-1px)'"
             onmouseout="this.style.background='#f59e0b';this.style.transform='translateY(0)'"
-          >🔗 Conectar ao Google Drive</button>
+          >Conectar ao Google Drive</button>
         </div>
 
         <!-- Toast pequeno: visível só no mobile (< 1024px) -->
@@ -3104,7 +3104,7 @@ class ThumbSyncApp {
               <div class="flex flex-col gap-1.5 bg-white/[0.015] border border-white/[0.04] p-3 rounded-2xl w-full">
                 <div class="flex items-center gap-2.5 min-w-0">
                   <div class="w-8 h-8 rounded-full ${profile.isAdmin ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-blue-600/20 text-blue-300 border border-blue-500/30'} flex items-center justify-center font-black text-xs uppercase shrink-0">
-                    ${profile.isAdmin ? '👑' : '👤'}
+                    ${profile.isAdmin ? 'A' : 'U'}
                   </div>
                   <div class="min-w-0 flex-1">
                     <p class="text-[11px] font-extrabold text-white truncate leading-none">${profile.name}</p>
@@ -3138,7 +3138,7 @@ class ThumbSyncApp {
               </span>
               ${this.state.gdriveConnected ? `
                 <span class="px-2.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-black border ${profile.badgeColor} flex items-center gap-1 shadow-sm">
-                  ${profile.isAdmin ? '👑 André Luiz' : '👤 Emerson'}
+                  ${profile.isAdmin ? 'André Luiz' : 'Emerson'}
                 </span>
               ` : ''}
             </div>
@@ -3543,7 +3543,7 @@ class ThumbSyncApp {
               </svg>
             </div>
             <h2 class="text-xl font-black text-white uppercase tracking-wider mb-2 font-sans">Solte para Enviar Artes</h2>
-            <p class="text-zinc-500 text-xs leading-relaxed font-semibold">Solte um ou múltiplos arquivos .webp nesta tela!<br>O sistema identificará os jogos por seus nomes, organizará nas pastas dos respectivos provedores e fará o upload ao Google Drive automaticamente.</p>
+            <p class="text-zinc-500 text-xs leading-relaxed font-semibold">Solte um ou múltiplos arquivos .webp nesta tela!<br>O sistema identificará os jogos por seus nomes, organizará nas pastas dos respectivos provedores e fará a sincronização com o Google Drive automaticamente.</p>
           </div>
         </div>
 
@@ -3698,7 +3698,7 @@ class ThumbSyncApp {
 
                 <div class="absolute inset-0 bg-blue-600/20 m-1 rounded-2xl border-2 border-dashed border-blue-500 flex flex-col items-center justify-center opacity-0 group-hover:pointer-events-none transition-opacity duration-300 pointer-events-none dropzone-indicator">
                   <svg class="w-7 h-7 text-white animate-bounce mb-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0l-4 4m4-4v12" /></svg>
-                  <span class="text-[9px] font-bold text-white uppercase tracking-wider text-center leading-tight">Solte Webp<br>para Upload</span>
+                  <span class="text-[9px] font-bold text-white uppercase tracking-wider text-center leading-tight">Solte Webp<br>para Sincronizar</span>
                 </div>
               </div>
             `;
@@ -3738,7 +3738,7 @@ class ThumbSyncApp {
         if (dropZone) dropZone.classList.remove('opacity-100');
 
         if (this.state.useMock) {
-          alert("Ação não permitida no modo de demonstração off-line. Ative e conecte seu Google Drive para fazer upload real de Webps!");
+          alert("Ação não permitida no modo de demonstração off-line. Ative e conecte seu Google Drive para sincronizar Webps reais!");
           return;
         }
 
@@ -3751,8 +3751,8 @@ class ThumbSyncApp {
           return;
         }
 
-        // Fazer Upload
-        this.addLog(`Preparando upload de '${file.name}' (${Math.round(file.size / 1024)} KB) p/ Drive...`);
+        // Sincronizar
+        this.addLog(`Preparando envio de '${file.name}' (${Math.round(file.size / 1024)} KB) p/ Drive...`);
         this.state.isLoading = true;
         this.render();
 
@@ -3767,14 +3767,14 @@ class ThumbSyncApp {
 
           const fileName = `${item.displayName}.webp`;
 
-          // Fazer upload de imagem via Drive CLIENT
+          // Sincronizar imagem via Drive CLIENT
           const uploadedFile = await driveClient.uploadImage(fileName, file, targetFolderId);
           this.addLog(`Miniatura '${fileName}' enviada com sucesso ao Drive (Novo ID: ${uploadedFile.id.substring(0, 8)}...)`);
 
           await this.syncWithGoogleDrive();
         } catch (uploadError) {
           this.addLog(`Incorreto ao enviar imagem: ${uploadError.message}`);
-          alert(`Incompatibilidade no upload: ${uploadError.message}`);
+          alert(`Incompatibilidade na sincronização: ${uploadError.message}`);
         } finally {
           this.state.isLoading = false;
           this.render();
@@ -4110,10 +4110,10 @@ class ThumbSyncApp {
 
             <div class="flex items-center gap-2 bg-white/[0.03] border border-white/[0.06] p-1 rounded-xl shrink-0">
               <button id="subtab-btn-mural" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${this.state.muralSubTab !== 'history' ? 'bg-blue-600 text-white shadow-sm' : 'text-zinc-400 hover:text-white'}">
-                📋 Demandas
+                Demandas
               </button>
               <button id="subtab-btn-history" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${this.state.muralSubTab === 'history' ? 'bg-blue-600 text-white shadow-sm' : 'text-zinc-400 hover:text-white'}">
-                <span>📜 Histórico</span>
+                <span>Histórico</span>
                 <span class="px-1.5 py-0.2 text-[9px] rounded-full bg-white/10 text-white font-extrabold">${(this.state.historyItems || []).length}</span>
               </button>
             </div>
@@ -4476,7 +4476,7 @@ class ThumbSyncApp {
                   </div>
                 </div>
                 <span class="text-[10px] font-black px-2.5 py-1 rounded-full border ${profile.badgeColor}">
-                  👑 André Luiz (Admin)
+                  André Luiz (Admin)
                 </span>
               </div>
 
@@ -4484,7 +4484,7 @@ class ThumbSyncApp {
               <div class="bg-neutral-900/60 border border-amber-500/20 rounded-2xl p-4 space-y-2">
                 <div class="flex items-center justify-between">
                   <span class="text-xs font-black text-amber-300 flex items-center gap-1.5">
-                    👑 Perfil Administrador: André Luiz
+                    Perfil Administrador: André Luiz
                   </span>
                   <span class="text-[9px] bg-amber-500/20 text-amber-300 font-bold px-2 py-0.5 rounded-md">Administrador</span>
                 </div>
@@ -4505,7 +4505,7 @@ class ThumbSyncApp {
               <div class="bg-neutral-900/60 border border-blue-500/20 rounded-2xl p-4 space-y-2">
                 <div class="flex items-center justify-between">
                   <span class="text-xs font-black text-blue-300 flex items-center gap-1.5">
-                    👤 Perfil Usuário Comum: Emerson
+                    Perfil Usuário Comum: Emerson
                   </span>
                   <span class="text-[9px] bg-blue-500/20 text-blue-300 font-bold px-2 py-0.5 rounded-md">Usuário Padrão</span>
                 </div>
@@ -5018,7 +5018,7 @@ class ThumbSyncApp {
         this.observers.push(scrollObserver);
       }
 
-      // 3. Registro de Drag and Drop Global para upload inteligente em lote
+      // 3. Registro de Drag and Drop Global para sincronização inteligente em lote
       const dropzoneOverlay = document.getElementById('global-dropzone-overlay');
       const dropzonePanel = document.getElementById('global-dropzone-panel');
 
@@ -5059,7 +5059,7 @@ class ThumbSyncApp {
           if (dropzonePanel) dropzonePanel.classList.add('scale-95');
 
           if (!driveClient.isAuthenticated()) {
-            alert("Ação não permitida offline. Conecte sua conta do Google Drive para fazer o upload inteligente!");
+            alert("Ação não permitida offline. Conecte sua conta do Google Drive para fazer a sincronização inteligente!");
             return;
           }
 
@@ -5069,7 +5069,7 @@ class ThumbSyncApp {
             return;
           }
 
-          this.addLog(`Processando upload inteligente em lote de ${files.length} arquivos...`);
+          this.addLog(`Processando envio inteligente em lote de ${files.length} arquivos...`);
           this.state.isLoading = true;
           this.render();
 
@@ -5094,7 +5094,7 @@ class ThumbSyncApp {
             const item = matchingItems[0];
             const providerName = item.providerName || "Sem provedor";
 
-            this.addLog(`Fazendo upload de '${file.name}' (${Math.round(file.size / 1024)} KB) -> ${providerName}::${item.displayName}`);
+            this.addLog(`Sincronizando '${file.name}' (${Math.round(file.size / 1024)} KB) -> ${providerName}::${item.displayName}`);
 
             try {
               let targetFolderId = this.state.thumbsFolderId;
@@ -5112,9 +5112,9 @@ class ThumbSyncApp {
           }
 
           this.addLog(`Lote concluído! Sucesso: ${successCount} | Pulado: ${skippedCount} | Falha: ${failCount}`);
-          alert(`Upload em lote concluído!\n\n✔️ Sucesso: ${successCount} miniaturas associadas e enviadas.\n⚠️ Não encontrados no catálogo: ${skippedCount}.\n❌ Erros: ${failCount}.`);
+          alert(`Sincronização em lote concluída!\n\nSucesso: ${successCount} miniaturas associadas e enviadas.\nNão encontrados no catálogo: ${skippedCount}.\nErros: ${failCount}.`);
 
-          // Sincronizar após upload de todos os arquivos do lote
+          // Sincronizar após envio de todos os arquivos do lote
           await this.syncWithGoogleDrive();
         };
 
@@ -5477,7 +5477,7 @@ class ThumbSyncApp {
             const newClientId = clientIdInput.value.trim();
 
             if (newClientId !== defaultClientId && newClientId !== '') {
-              const proceed = confirm("⚠️ ATENÇÃO & CUIDADO:\nVocê está alterando o Google Client ID padrão homologado para esta aplicação.\n\nFazer isso pode comprometer a autenticação e interromper totalmente o sincronismo automático de imagens com o Google Drive.\n\nDeseja realmente prosseguir com a alteração do Client ID?");
+              const proceed = confirm("ATENÇÃO & CUIDADO:\nVocê está alterando o Google Client ID padrão homologado para esta aplicação.\n\nFazer isso pode comprometer a autenticação e interromper totalmente o sincronismo automático de imagens com o Google Drive.\n\nDeseja realmente prosseguir com a alteração do Client ID?");
               if (!proceed) {
                 clientIdInput.value = defaultClientId;
                 return;
