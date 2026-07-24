@@ -694,20 +694,18 @@ class ThumbSyncApp {
     if (!this.state.itemAddedDates) this.state.itemAddedDates = {};
     this.state.itemAddedDates = { ...seedAddedDates, ...this.state.itemAddedDates };
 
-    if (!this.state.historyItems) this.state.historyItems = [];
-    const map = new Map();
-    // 1. Integrar todos os itens base do histórico original
-    seedHistoryItems.forEach(item => {
-      if (item && item.id) map.set(item.id, item);
-    });
-    // 2. Preservar e integrar os itens acumulados (locais ou vindos do Drive)
-    this.state.historyItems.forEach(item => {
-      if (item && item.id) map.set(item.id, item);
-    });
-    this.state.historyItems = Array.from(map.values());
+    const historyAlreadySet = localStorage.getItem('thumbsync_history_already_set') === 'true';
+    if (!historyAlreadySet) {
+      if (!this.state.historyItems || this.state.historyItems.length === 0) {
+        this.state.historyItems = seedHistoryItems;
+      }
+      localStorage.setItem('thumbsync_history_already_set', 'true');
+    } else if (this.state.historyItems && this.state.historyItems.length > 0) {
+      localStorage.setItem('thumbsync_history_already_set', 'true');
+    }
 
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates));
-    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems));
+    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
   }
 
   getTodayDateString() {
@@ -799,23 +797,45 @@ class ThumbSyncApp {
     }
   }
 
+  isHistoryCandidateFile(f) {
+    if (!f || !f.name) return false;
+    const name = f.name.toLowerCase();
+    if (name === this.config.tagsFileName.toLowerCase()) return false;
+    if (name === this.config.addedDatesFileName.toLowerCase()) return false;
+    if (name === this.config.listFileName.toLowerCase()) return false;
+    if (name === 'emerson_accounts.json') return false;
+    if (name === 'custom_logos.json') return false;
+    if (name === 'keyword_rules.json') return false;
+
+    return name.includes('historico') || name.includes('history') || name.includes('untitled') || name.endsWith('.json');
+  }
+
   mergeDriveHistory(driveHistory) {
     if (!Array.isArray(driveHistory)) return;
     const map = new Map();
-    // 1. Inserir primeiro o histórico vindo do Google Drive (fonte de verdade entre dispositivos)
-    driveHistory.forEach(item => {
-      if (item && item.id) {
-        map.set(item.id, item);
+    // 1. Inserir primeiro o histórico atual local
+    (this.state.historyItems || []).forEach(item => {
+      if (item) {
+        const id = item.id || `${item.providerName || ''}::${item.displayName || ''}`.toLowerCase();
+        if (id && id !== '::') {
+          map.set(id, { ...item, id, isHistoryItem: true });
+        }
       }
     });
-    // 2. Mesclar itens locais que porventura ainda não estejam no Drive
-    (this.state.historyItems || []).forEach(item => {
-      if (item && item.id && !map.has(item.id)) {
-        map.set(item.id, item);
+    // 2. Mesclar todos os itens do Drive (incluindo historico.json e untitled.json)
+    driveHistory.forEach(item => {
+      if (item) {
+        const id = item.id || `${item.providerName || ''}::${item.displayName || ''}`.toLowerCase();
+        if (id && id !== '::') {
+          map.set(id, { ...item, id, isHistoryItem: true });
+        }
       }
     });
     this.state.historyItems = Array.from(map.values());
     localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems));
+    if (this.state.historyItems.length > 0) {
+      localStorage.setItem('thumbsync_history_already_set', 'true');
+    }
   }
 
   async syncHistoryFromDrive() {
@@ -826,19 +846,23 @@ class ThumbSyncApp {
       }
       if (this.state.thumbsFolderId) {
         const files = await driveClient.listFilesInFolder(this.state.thumbsFolderId);
-        const historyFiles = files.filter(f => f.name.toLowerCase() === this.config.historyFileName.toLowerCase());
-        if (historyFiles.length > 0) {
-          historyFiles.sort((a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0));
-          this.state.historyFileId = historyFiles[historyFiles.length - 1].id;
-          for (const hFile of historyFiles) {
+        const historyCandidateFiles = files.filter(f => this.isHistoryCandidateFile(f));
+        if (historyCandidateFiles.length > 0) {
+          historyCandidateFiles.sort((a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0));
+          for (const hFile of historyCandidateFiles) {
             try {
               const historyText = await driveClient.downloadTextFile(hFile.id);
               const driveHistory = JSON.parse(historyText);
-              if (Array.isArray(driveHistory)) {
+              if (Array.isArray(driveHistory) && (driveHistory.length === 0 || driveHistory.some(i => i && (i.displayName || i.isHistoryItem || i.providerName)))) {
                 this.mergeDriveHistory(driveHistory);
+                if (hFile.name.toLowerCase() === this.config.historyFileName.toLowerCase()) {
+                  this.state.historyFileId = hFile.id;
+                }
               }
             } catch (e) {}
           }
+          this.ensureSeedHistoryAndDates();
+          await this.saveHistory();
           this.render();
         }
       }
@@ -1165,23 +1189,24 @@ class ThumbSyncApp {
         }
       }
 
-      // Sincronizar Histórico de Concluídos (historico.json)
-      const historyFiles = allFiles.filter(f => f.name.toLowerCase() === this.config.historyFileName.toLowerCase());
-      if (historyFiles.length > 0) {
-        this.addLog(`Sincronizando histórico do Drive (${historyFiles.length} arquivo(s)...)`);
-        // Ordenar do mais antigo para o mais recente para que o mais recente prevaleça ao mesclar
-        historyFiles.sort((a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0));
-        this.state.historyFileId = historyFiles[historyFiles.length - 1].id;
+      // Sincronizar Histórico de Concluídos (historico.json, untitled.json e variações)
+      const historyCandidateFiles = allFiles.filter(f => this.isHistoryCandidateFile(f));
+      if (historyCandidateFiles.length > 0) {
+        this.addLog(`Sincronizando histórico do Drive (${historyCandidateFiles.length} arquivo(s)...)`);
+        historyCandidateFiles.sort((a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0));
 
-        for (const hFile of historyFiles) {
+        for (const hFile of historyCandidateFiles) {
           try {
             const historyText = await driveClient.downloadTextFile(hFile.id);
             const driveHistory = JSON.parse(historyText);
-            if (Array.isArray(driveHistory)) {
+            if (Array.isArray(driveHistory) && (driveHistory.length === 0 || driveHistory.some(i => i && (i.displayName || i.isHistoryItem || i.providerName)))) {
               this.mergeDriveHistory(driveHistory);
+              if (hFile.name.toLowerCase() === this.config.historyFileName.toLowerCase()) {
+                this.state.historyFileId = hFile.id;
+              }
             }
           } catch (e) {
-            console.warn("Aviso ao ler historico.json do Drive:", e);
+            console.warn("Aviso ao ler arquivo de histórico do Drive:", e);
           }
         }
       }
