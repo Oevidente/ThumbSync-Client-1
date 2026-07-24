@@ -2361,6 +2361,7 @@ class ThumbSyncApp {
   }
 
   showNotFoundGamesToast(notFoundGames) {
+    if (this.isAdmin()) return;
     if (!notFoundGames || notFoundGames.length === 0) return;
     
     let existingToast = document.getElementById('notfound-game-toast');
