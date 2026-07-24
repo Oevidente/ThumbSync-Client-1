@@ -5,6 +5,7 @@
  */
 
 import { classifyGame, loadMappings } from './gameClassifier.js';
+import { firebaseService } from './firebaseService.js';
 
 // --- CONFIGURAÇÃO DE CONTAS ADMINISTRADORAS ---
 export const ADMIN_EMAILS = [
@@ -165,6 +166,18 @@ export class DriveApiClient {
    * Cria ou atualiza um arquivo de texto no Google Drive
    */
   async saveTextFile(fileName, content, parentFolderId, fileId) {
+    if (!fileId && parentFolderId) {
+      try {
+        const existingFiles = await this.listFilesInFolder(parentFolderId);
+        const match = existingFiles.find(f => f.name.toLowerCase() === fileName.toLowerCase());
+        if (match) {
+          fileId = match.id;
+        }
+      } catch (err) {
+        console.warn(`Erro ao verificar existência de ${fileName} antes de salvar:`, err);
+      }
+    }
+
     if (fileId) {
       const updateUrl = `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`;
       const res = await this.fetchWithAuth(updateUrl, {
@@ -325,7 +338,10 @@ class ThumbSyncApp {
       historySearchQuery: '',
       historyFileId: null,
       datesFileId: null,
-      emersonAccountsFileId: null
+      emersonAccountsFileId: null,
+
+      // Database status (Firebase as primary, Drive as backup/fallback)
+      activeDatabase: 'Firebase'
     };
 
     this.config = {
@@ -357,6 +373,7 @@ class ThumbSyncApp {
       });
 
     this.loadStateFromStorage();
+    this.loadDataFromFirebase();
     this.initGISAutomatic();
 
     // Fallback listeners para expiração de token
@@ -427,6 +444,15 @@ class ThumbSyncApp {
   async saveEmersonAccounts() {
     const saved = this.getEmersonAccounts();
     localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(saved));
+
+    // Sincronização Dupla: Firebase Firestore
+    try {
+      const fbOk = await firebaseService.saveData('emerson_accounts', { items: saved });
+      if (fbOk) this.state.activeDatabase = 'Firebase';
+    } catch (e) {
+      console.warn("Erro ao salvar emerson_accounts.json no Firebase:", e);
+    }
+
     if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
       try {
         const fileId = await driveClient.saveTextFile(
@@ -557,6 +583,75 @@ class ThumbSyncApp {
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
     localStorage.setItem('thumbsync_filter_tag', this.state.filterTag || 'todos');
     localStorage.setItem('thumbsync_filter_date', this.state.filterDate || 'recent');
+  }
+
+  async loadDataFromFirebase() {
+    try {
+      const data = await firebaseService.loadAllData();
+      if (data && firebaseService.getStatus().connected) {
+        let loadedAny = false;
+        if (data.lista && typeof data.lista.content === 'string' && data.lista.content.trim().length > 0) {
+          this.state.listContent = data.lista.content;
+          loadedAny = true;
+        }
+        if (data.tags && data.tags.data && Object.keys(data.tags.data).length > 0) {
+          this.state.customTags = { ...this.state.customTags, ...data.tags.data };
+          loadedAny = true;
+        }
+        if (data.history && Array.isArray(data.history.items) && data.history.items.length > 0) {
+          this.mergeDriveHistory(data.history.items);
+          loadedAny = true;
+        }
+        if (data.dates && data.dates.data && Object.keys(data.dates.data).length > 0) {
+          this.state.itemAddedDates = { ...this.state.itemAddedDates, ...data.dates.data };
+          loadedAny = true;
+        }
+        if (data.emerson && Array.isArray(data.emerson.items) && data.emerson.items.length > 0) {
+          const local = this.getEmersonAccounts();
+          const combined = Array.from(new Set([...local, ...data.emerson.items].map(a => a.toLowerCase().trim()))).filter(Boolean);
+          localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combined));
+          loadedAny = true;
+        }
+
+        this.state.activeDatabase = 'Firebase';
+        this.addLog("Dados sincronizados com o Firebase Firestore.");
+        this.saveStateToStorage();
+        this.syncLocalCatalog();
+        this.render();
+        return loadedAny;
+      } else {
+        this.state.activeDatabase = 'Google Drive (Fallback)';
+        this.render();
+        return false;
+      }
+    } catch (e) {
+      console.warn("Aviso ao carregar dados do Firebase:", e);
+      this.state.activeDatabase = 'Google Drive (Fallback)';
+      this.render();
+      return false;
+    }
+  }
+
+  async pushAllToFirebase() {
+    try {
+      const p1 = firebaseService.saveData('lista', { content: this.state.listContent || '' });
+      const p2 = firebaseService.saveData('tags', { data: this.state.customTags || {} });
+      const p3 = firebaseService.saveData('history', { items: this.state.historyItems || [] });
+      const p4 = firebaseService.saveData('dates', { data: this.state.itemAddedDates || {} });
+      const p5 = firebaseService.saveData('emerson_accounts', { items: this.getEmersonAccounts() || [] });
+
+      const results = await Promise.all([p1, p2, p3, p4, p5]);
+      if (results.every(r => r === true)) {
+        this.state.activeDatabase = 'Firebase';
+        this.addLog("Todos os 5 arquivos foram sincronizados no Firebase Firestore.");
+      } else {
+        this.state.activeDatabase = 'Google Drive (Fallback)';
+        this.addLog("Aviso: Falha parcial no Firebase. O Google Drive está operando como BD de fallback.");
+      }
+    } catch (e) {
+      console.warn("Erro ao sincronizar dados com o Firebase:", e);
+      this.state.activeDatabase = 'Google Drive (Fallback)';
+    }
   }
 
   ensureSeedHistoryAndDates() {
@@ -704,6 +799,18 @@ class ThumbSyncApp {
       localStorage.setItem('thumbsync_history_already_set', 'true');
     }
 
+    if (this.state.historyItems) {
+      this.state.historyItems.forEach(item => {
+        if (!item.addedDate) {
+          if (item.addedAt) {
+            item.addedDate = item.addedAt.split('T')[0];
+          } else {
+            item.addedDate = this.getAddedDateForItem(item.id);
+          }
+        }
+      });
+    }
+
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates));
     localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
   }
@@ -758,6 +865,15 @@ class ThumbSyncApp {
 
   async saveAddedDates() {
     localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
+
+    // Sincronização Dupla: Firebase Firestore
+    try {
+      const fbOk = await firebaseService.saveData('dates', { data: this.state.itemAddedDates || {} });
+      if (fbOk) this.state.activeDatabase = 'Firebase';
+    } catch (e) {
+      console.warn("Erro ao salvar added_dates.json no Firebase:", e);
+    }
+
     if (driveClient.isAuthenticated() && this.state.thumbsFolderId) {
       try {
         const fileId = await driveClient.saveTextFile(
@@ -777,6 +893,15 @@ class ThumbSyncApp {
 
   async saveHistory() {
     localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
+
+    // Sincronização Dupla: Firebase Firestore
+    try {
+      const fbOk = await firebaseService.saveData('history', { items: this.state.historyItems || [] });
+      if (fbOk) this.state.activeDatabase = 'Firebase';
+    } catch (e) {
+      console.warn("Erro ao salvar historico.json no Firebase:", e);
+    }
+
     if (driveClient.isAuthenticated()) {
       try {
         if (!this.state.thumbsFolderId) {
@@ -1354,6 +1479,9 @@ class ThumbSyncApp {
       localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combinedAccounts));
       await this.saveEmersonAccounts();
 
+      // Sincronizar todos os dados atualizados para o Firebase Firestore
+      await this.pushAllToFirebase();
+
       this.saveStateToStorage();
       this.syncLocalCatalog();
       this.addLog("Sincronização com o Google Drive concluída.");
@@ -1573,9 +1701,28 @@ class ThumbSyncApp {
     const lines = this.state.listContent.split(/\r?\n/);
 
     let currentProvider = "Sem provedor";
+    const priorityProvidersSet = new Set();
+
     for (const line of lines) {
       let clean = line.replace(/^\uFEFF/, '').replace(/^\s*(?:[-*•]\s+|\d+\s*[\).\]-]\s*)/, '').trim();
       if (!clean || clean.startsWith('#')) continue;
+
+      const providerMatch = clean.match(/^provedor\s*:\s*(.+)$/i);
+      if (providerMatch) {
+        let provName = providerMatch[1].trim();
+        let isProvPriority = false;
+        if (provName.includes('!')) {
+          isProvPriority = true;
+          provName = provName.replace(/!/g, '').trim();
+        }
+        currentProvider = provName;
+        if (isProvPriority) {
+          priorityProvidersSet.add(this.normalizeName(provName));
+        }
+        continue;
+      }
+
+      if (/^provedor\s*:/i.test(clean)) continue;
 
       let isNotFound = false;
       let isPriority = false;
@@ -1590,14 +1737,6 @@ class ThumbSyncApp {
         if (!clean) continue;
       }
 
-      const providerMatch = clean.match(/^provedor\s*:\s*(.+)$/i);
-      if (providerMatch) {
-        currentProvider = providerMatch[1].trim();
-        continue;
-      }
-
-      if (/^provedor\s*:/i.test(clean)) continue;
-
       listGames.push({
         displayName: clean,
         normalizedName: this.normalizeName(clean),
@@ -1606,6 +1745,8 @@ class ThumbSyncApp {
         isPriority: isPriority
       });
     }
+
+    this.state.priorityProvidersSet = priorityProvidersSet;
 
     const driveFiles = this.state.driveFiles;
     const itemsMap = new Map();
@@ -1920,6 +2061,14 @@ class ThumbSyncApp {
     this.state.customTags[itemId] = newTag;
     this.saveStateToStorage();
 
+    // Sincronização Dupla: Firebase Firestore
+    try {
+      const fbOk = await firebaseService.saveData('tags', { data: this.state.customTags });
+      if (fbOk) this.state.activeDatabase = 'Firebase';
+    } catch (e) {
+      console.warn("Erro ao salvar tag no Firebase:", e);
+    }
+
     this.state.isSavingTag = true;
     this.renderActiveTab();
 
@@ -2109,6 +2258,20 @@ class ThumbSyncApp {
     try {
       this.state.listContent = newContent;
       this.saveStateToStorage();
+
+      // Sincronização Dupla: Firebase Firestore
+      try {
+        const fbOk = await firebaseService.saveData('lista', { content: newContent });
+        if (fbOk) {
+          this.state.activeDatabase = 'Firebase';
+          this.addLog(`lista.txt atualizada e sincronizada no Firebase Firestore.`);
+        } else {
+          this.state.activeDatabase = 'Google Drive (Fallback)';
+        }
+      } catch (e) {
+        console.warn("Erro ao salvar lista no Firebase:", e);
+        this.state.activeDatabase = 'Google Drive (Fallback)';
+      }
 
       if (driveClient.isAuthenticated() && this.state.listFileId) {
         this.addLog(`Escrevendo alterações no arquivo lista.txt do Google Drive...`);
@@ -2314,7 +2477,7 @@ class ThumbSyncApp {
     this.addLog(`Adicionando ${gamesToAdd.length} jogos ao provedor '${providerName}'...`);
 
     const lines = this.state.listContent.split(/\r?\n/);
-    const targetHeaderRegex = new RegExp(`^provedor\\s*:\\s*${providerName.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}\\s*$`, 'i');
+    const targetHeaderRegex = new RegExp(`^provedor\\s*:\\s*${providerName.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}\\s*(!)?\\s*$`, 'i');
 
     let injected = false;
     const updatedLines = [];
@@ -2367,7 +2530,7 @@ class ThumbSyncApp {
         }
         currentSection = {
           providerLine: line,
-          providerNameNormalized: this.normalizeName(providerMatch[1].trim()),
+          providerNameNormalized: this.normalizeName(providerMatch[1].replace(/!/g, '').trim()),
           games: []
         };
         continue;
@@ -2464,7 +2627,7 @@ class ThumbSyncApp {
         if (currentSection) sections.push(currentSection);
         currentSection = {
           providerLine: line,
-          providerNameNormalized: this.normalizeName(providerMatch[1].trim()),
+          providerNameNormalized: this.normalizeName(providerMatch[1].replace(/!/g, '').trim()),
           games: []
         };
         continue;
@@ -2547,7 +2710,7 @@ class ThumbSyncApp {
         if (currentSection) sections.push(currentSection);
         currentSection = {
           providerLine: line,
-          providerNameNormalized: this.normalizeName(providerMatch[1].trim()),
+          providerNameNormalized: this.normalizeName(providerMatch[1].replace(/!/g, '').trim()),
           games: []
         };
         continue;
@@ -2615,6 +2778,49 @@ class ThumbSyncApp {
     }
   }
 
+  async handleToggleProviderPriority(providerName) {
+    if (!providerName || providerName === "Sem provedor" || providerName === "Jogos Não Encontrados" || providerName === "Prioridades") return;
+
+    await this.fetchLatestListContent();
+    const lines = this.state.listContent.split(/\r?\n/);
+    const targetNorm = this.normalizeName(providerName);
+
+    let found = false;
+    const updatedLines = lines.map(line => {
+      const cleanLine = line.replace(/^\uFEFF/, '').trim();
+      const match = cleanLine.match(/^provedor\s*:\s*(.+)$/i);
+      if (match) {
+        let rawProv = match[1].trim();
+        let isPriority = false;
+        if (rawProv.includes('!')) {
+          isPriority = true;
+          rawProv = rawProv.replace(/!/g, '').trim();
+        }
+        if (this.normalizeName(rawProv) === targetNorm) {
+          found = true;
+          if (isPriority) {
+            this.addLog(`Removida prioridade do provedor '${rawProv}'.`);
+            return `Provedor: ${rawProv}`;
+          } else {
+            this.addLog(`Provedor '${rawProv}' marcado como prioritário.`);
+            return `Provedor: ${rawProv} !`;
+          }
+        }
+      }
+      return line;
+    });
+
+    if (!found) {
+      if (updatedLines.length > 0 && updatedLines[updatedLines.length - 1].trim() !== '') {
+        updatedLines.push('');
+      }
+      updatedLines.push(`Provedor: ${providerName} !`);
+      this.addLog(`Provedor '${providerName}' marcado como prioritário.`);
+    }
+
+    await this.saveUpdatedList(updatedLines.join('\n'));
+  }
+
   async handleExcludeGameFromList(item) {
     const isConfirmed = confirm(`Excluir o jogo "${item.displayName}" do catálogo do provedor "${item.providerName}"?\nEsta alteração modificará o arquivo list.txt.`);
     if (!isConfirmed) return;
@@ -2638,7 +2844,7 @@ class ThumbSyncApp {
         }
         currentSection = {
           providerLine: line,
-          providerNameNormalized: this.normalizeName(providerMatch[1].trim()),
+          providerNameNormalized: this.normalizeName(providerMatch[1].replace(/!/g, '').trim()),
           games: []
         };
         continue;
@@ -2747,7 +2953,7 @@ class ThumbSyncApp {
         if (currentSection) sections.push(currentSection);
         currentSection = {
           providerLine: line,
-          providerNameNormalized: this.normalizeName(providerMatch[1].trim()),
+          providerNameNormalized: this.normalizeName(providerMatch[1].replace(/!/g, '').trim()),
           games: []
         };
         continue;
@@ -2844,7 +3050,7 @@ class ThumbSyncApp {
         if (currentSection) sections.push(currentSection);
         currentSection = {
           providerLine: line,
-          providerNameNormalized: this.normalizeName(providerMatch[1].trim()),
+          providerNameNormalized: this.normalizeName(providerMatch[1].replace(/!/g, '').trim()),
           games: []
         };
         continue;
@@ -4186,7 +4392,11 @@ class ThumbSyncApp {
 
       const providerMatch = clean.match(/^provedor\s*:\s*(.+)$/i);
       if (providerMatch) {
-        currentProvider = providerMatch[1].trim();
+        let provName = providerMatch[1].trim();
+        if (provName.includes('!')) {
+          provName = provName.replace(/!/g, '').trim();
+        }
+        currentProvider = provName;
         continue;
       }
 
@@ -4260,7 +4470,10 @@ class ThumbSyncApp {
       const cleanLine = line.replace(/^\uFEFF/, '').trim();
       const match = cleanLine.match(/^provedor\s*:\s*(.+)$/i);
       if (match) {
-        const prov = match[1].trim();
+        let prov = match[1].trim();
+        if (prov.includes('!')) {
+          prov = prov.replace(/!/g, '').trim();
+        }
         if (prov && prov !== "Sem provedor") {
           modalProvidersSet.add(prov);
         }
@@ -4398,14 +4611,20 @@ class ThumbSyncApp {
                       <svg class="w-3 h-3 text-zinc-500 transition-transform shrink-0 ${isCollapsed ? '-rotate-90' : 'rotate-0'}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
                       </svg>
-                      <span class="truncate pr-2">${providerName}</span>
+                      <span class="truncate pr-2 flex items-center gap-1 ${this.state.priorityProvidersSet?.has(providerKey) ? 'text-yellow-400' : ''}">
+                        ${providerName}
+                        ${this.state.priorityProvidersSet?.has(providerKey) ? `<svg class="w-3.5 h-3.5 text-yellow-400 shrink-0" fill="currentColor" viewBox="0 0 20 20"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"></path></svg>` : ''}
+                      </span>
                     </span>
                     <div class="flex items-center gap-2 shrink-0">
                       <span class="text-[9px] bg-white/5 border border-white/10 px-2 py-0.5 rounded-full text-zinc-400 font-bold whitespace-nowrap">
                         ${games.length} jogos
                       </span>
                       ${isNotFoundSection || isPrioritySection ? '' : `
-                      <button data-trigger-add-game="${providerName}" class="w-6.5 h-6.5 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/15 flex items-center justify-center cursor-pointer shrink-0">
+                      <button data-trigger-toggle-provider-priority="${providerName}" class="w-6.5 h-6.5 rounded-lg ${this.state.priorityProvidersSet?.has(providerKey) ? 'bg-yellow-500/10 hover:bg-yellow-500/20 text-yellow-400 border-yellow-500/15' : 'bg-white/5 hover:bg-white/10 text-zinc-400 border-white/10'} border flex items-center justify-center cursor-pointer shrink-0" title="Marcar/Desmarcar como Prioridade">
+                        <svg class="w-3.5 h-3.5" fill="${this.state.priorityProvidersSet?.has(providerKey) ? 'currentColor' : 'none'}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" /></svg>
+                      </button>
+                      <button data-trigger-add-game="${providerName}" class="w-6.5 h-6.5 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/15 flex items-center justify-center cursor-pointer shrink-0" title="Adicionar jogo">
                         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
                       </button>
                       `}
@@ -4602,6 +4821,83 @@ class ThumbSyncApp {
         </div>
 
         <div class="space-y-6">
+          <!-- Card de Indicador do Banco de Dados Principal vs Fallback -->
+          <div class="rounded-3xl bg-white/[0.015] border border-white/[0.05] p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl ${this.state.activeDatabase === 'Firebase' ? 'bg-amber-500/10 border border-amber-500/20 text-amber-400' : 'bg-blue-500/10 border border-blue-500/20 text-blue-400'} flex items-center justify-center shadow-sm">
+                  <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+                  </svg>
+                </div>
+                <div>
+                  <h3 class="text-xs font-black text-white">Banco de Dados em Uso (BD)</h3>
+                  <p class="text-[10px] text-zinc-500 font-semibold">Mecanismo de leitura e sincronização de dados</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full ${this.state.activeDatabase === 'Firebase' ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-400 shadow-[0_0_8px_#fbbf24]'}"></span>
+                <span class="text-xs font-bold text-white">
+                  ${this.state.activeDatabase === 'Firebase' ? 'Firebase Firestore' : 'Google Drive (Fallback)'}
+                </span>
+              </div>
+            </div>
+
+            <div class="bg-neutral-900/60 border border-white/[0.04] p-4 rounded-xl leading-relaxed space-y-3">
+              <div class="flex items-center justify-between border-b border-white/5 pb-2">
+                <span class="text-xs font-bold text-zinc-300">Modo de Operação:</span>
+                <span class="text-[10px] font-mono font-bold ${this.state.activeDatabase === 'Firebase' ? 'text-emerald-400' : 'text-amber-400'}">
+                  ${this.state.activeDatabase === 'Firebase' ? '🟢 PRIMÁRIO: Firebase Firestore' : '🟠 CONTINGÊNCIA: Drive (Fallback)'}
+                </span>
+              </div>
+
+              <p class="text-[11px] text-zinc-400 leading-relaxed">
+                ${this.state.activeDatabase === 'Firebase' 
+                  ? 'O sistema está lendo os dados do <strong class="text-amber-300">Firebase Firestore</strong> (banco principal) e realizando a <strong class="text-blue-300">Sincronização Dupla</strong> no seu Google Drive como backup contínuo.' 
+                  : 'O Firebase Firestore está inativo ou inacessível no momento. O sistema alternou automaticamente para o <strong class="text-amber-300">Google Drive como Banco de Dados de Contingência</strong>.'}
+              </p>
+
+              <!-- Grid de Mapeamento das 5 Entidades do Banco de Dados -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg">
+                  <span class="text-xs">📄</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Demanda de Jogos</p>
+                    <p class="text-[9px] text-zinc-500 truncate">lista.txt</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg">
+                  <span class="text-xs">🏷️</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Tags Personalizadas</p>
+                    <p class="text-[9px] text-zinc-500 truncate">tags.json</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg">
+                  <span class="text-xs">📜</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Histórico de Concluídos</p>
+                    <p class="text-[9px] text-zinc-500 truncate">historico.json</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg">
+                  <span class="text-xs">📅</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Datas de Adição</p>
+                    <p class="text-[9px] text-zinc-500 truncate">added_dates.json</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 bg-white/[0.02] border border-white/5 px-2.5 py-1.5 rounded-lg sm:col-span-2">
+                  <span class="text-xs">👤</span>
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-zinc-200">Contas Mapeadas (Acesso Emerson)</p>
+                    <p class="text-[9px] text-zinc-500 truncate">emerson_accounts.json</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Google Login Card in Settings for Mobile & Desktop -->
           <div class="rounded-3xl bg-white/[0.015] border border-white/[0.05] p-6 space-y-4">
             <div class="flex items-center justify-between">
@@ -5456,6 +5752,17 @@ class ThumbSyncApp {
           this.state.isAddingGame = true;
           this.state.addingGameToProvider = provider;
           this.renderActiveTab();
+        });
+      });
+
+      const togglePriorityTriggers = document.querySelectorAll('[data-trigger-toggle-provider-priority]');
+      togglePriorityTriggers.forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const provider = e.currentTarget.getAttribute('data-trigger-toggle-provider-priority') || '';
+          if (provider) {
+            await this.handleToggleProviderPriority(provider);
+          }
         });
       });
 
