@@ -3736,7 +3736,6 @@ class ThumbSyncApp {
 
             <!-- Apple-style Center Title for Mobile -->
             <div class="lg:hidden absolute left-1/2 -translate-x-1/2 flex flex-col items-center justify-center">
-              <span class="px-1.5 py-0.2 bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[7px] font-mono font-bold tracking-wider rounded uppercase mb-0.5">Beta 2.0</span>
               <span class="text-xs font-black tracking-tight text-white font-sans pointer-events-none leading-none">ThumbSync</span>
             </div>
 
@@ -3793,7 +3792,8 @@ class ThumbSyncApp {
         </main>
 
         <!-- MOBILE TAB BAR -->
-        <nav class="lg:hidden fixed bottom-0 left-0 right-0 h-16 bg-[#0c0c0f]/90 backdrop-blur-md border-t border-white/[0.06] flex items-center justify-around z-30">
+        <nav class="lg:hidden fixed bottom-0 left-0 right-0 bg-[#0c0c0f]/90 backdrop-blur-md border-t border-white/[0.06] z-30 pb-[env(safe-area-inset-bottom)]">
+          <div class="flex items-center justify-around h-16 w-full">
           ${this.renderMobileNavItem('catalog', 'Miniaturas', `
             <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
@@ -3814,6 +3814,7 @@ class ThumbSyncApp {
               <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
             </svg>
           `) : ''}
+          </div>
         </nav>
       </div>
 
