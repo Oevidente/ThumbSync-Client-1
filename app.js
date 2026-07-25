@@ -680,17 +680,22 @@ class ThumbSyncApp {
 
   async pushAllToFirebase() {
     try {
-      const p1 = firebaseService.saveData('lista', { content: this.state.listContent || '' });
-      const p2 = firebaseService.saveData('tags', { data: this.state.customTags || {} });
-      const p3 = firebaseService.saveData('history', { items: this.state.historyItems || [] });
-      const p4 = firebaseService.saveData('dates', { data: this.state.itemAddedDates || {} });
-      const p5 = firebaseService.saveData('emerson_accounts', { items: this.getEmersonAccounts() || [] });
+      const withTimeout = (promise, ms = 6000) => Promise.race([
+        promise,
+        new Promise((resolve) => setTimeout(() => resolve(false), ms))
+      ]);
+
+      const p1 = withTimeout(firebaseService.saveData('lista', { content: this.state.listContent || '' }));
+      const p2 = withTimeout(firebaseService.saveData('tags', { data: this.state.customTags || {} }));
+      const p3 = withTimeout(firebaseService.saveData('history', { items: this.state.historyItems || [] }));
+      const p4 = withTimeout(firebaseService.saveData('dates', { data: this.state.itemAddedDates || {} }));
+      const p5 = withTimeout(firebaseService.saveData('emerson_accounts', { items: this.getEmersonAccounts() || [] }));
 
       const profile = this.getProfile();
       let p6 = Promise.resolve(true);
       if (profile.isAdmin || profile.email === 'andreluiz1902@gmail.com') {
         const items = Array.from(this.state.collapsedProviderKeys);
-        p6 = firebaseService.saveData('collapsed_providers_andre', { items });
+        p6 = withTimeout(firebaseService.saveData('collapsed_providers_andre', { items }));
       }
 
       const results = await Promise.all([p1, p2, p3, p4, p5, p6]);
@@ -952,32 +957,80 @@ class ThumbSyncApp {
   }
 
   async saveHistory() {
-    // Sincronização Dupla: Firebase Firestore
+    // Persistência Exclusiva de Histórico: Firebase Firestore
     try {
       const fbOk = await firebaseService.saveData('history', { items: this.state.historyItems || [] });
       if (fbOk) this.state.activeDatabase = 'Firebase';
     } catch (e) {
-      console.warn("Erro ao salvar historico.json no Firebase:", e);
+      console.warn("Erro ao salvar histórico no Firebase:", e);
     }
+  }
 
-    if (driveClient.isAuthenticated()) {
-      try {
-        if (!this.state.thumbsFolderId) {
-          this.state.thumbsFolderId = await driveClient.findOrCreateFolder(this.config.folderName);
-        }
-        const fileId = await driveClient.saveTextFile(
-          this.config.historyFileName,
-          JSON.stringify(this.state.historyItems || [], null, 2),
-          this.state.thumbsFolderId,
-          this.state.historyFileId
-        );
-        if (fileId) {
-          this.state.historyFileId = fileId;
-        }
-      } catch (e) {
-        console.warn("Erro ao salvar historico.json no Drive:", e);
-      }
+  safeJsonParse(text, fallback = null) {
+    if (!text || typeof text !== 'string' || !text.trim()) {
+      return fallback;
     }
+    try {
+      return JSON.parse(text.trim());
+    } catch (e) {
+      console.warn("[ThumbSync] Falha ao processar JSON:", e.message);
+      return fallback;
+    }
+  }
+
+  parseHistoryText(text) {
+    if (!text || typeof text !== 'string' || !text.trim()) {
+      return [];
+    }
+    const trimmed = text.trim();
+    // 1. Tentar parsear como JSON
+    try {
+      const json = JSON.parse(trimmed);
+      if (Array.isArray(json)) {
+        return json;
+      } else if (json && typeof json === 'object') {
+        if (Array.isArray(json.history)) return json.history;
+        if (Array.isArray(json.items)) return json.items;
+        if (Array.isArray(json.data)) return json.data;
+        if (json.displayName || json.providerName) return [json];
+      }
+    } catch (jsonErr) {
+      // 2. Se não for JSON válido (ex: lista em texto puro [Provedor] Nome), parsear linha a linha
+      const items = [];
+      const lines = trimmed.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      lines.forEach(line => {
+        if (line.startsWith('#') || line.startsWith('//')) return;
+
+        let providerName = 'Geral';
+        let displayName = line;
+
+        const bracketMatch = line.match(/^\[(.*?)\]\s*(.*)$/);
+        if (bracketMatch) {
+          providerName = bracketMatch[1].trim() || 'Geral';
+          displayName = bracketMatch[2].trim();
+        } else if (line.includes(' - ')) {
+          const parts = line.split(' - ');
+          providerName = parts[0].trim();
+          displayName = parts.slice(1).join(' - ').trim();
+        } else if (line.includes(' / ')) {
+          const parts = line.split(' / ');
+          providerName = parts[0].trim();
+          displayName = parts.slice(1).join(' / ').trim();
+        }
+
+        if (displayName) {
+          items.push({
+            id: `${providerName}::${displayName}`.toLowerCase(),
+            providerName: providerName,
+            displayName: displayName,
+            completedAt: new Date().toISOString(),
+            isHistoryItem: true
+          });
+        }
+      });
+      return items;
+    }
+    return [];
   }
 
   isHistoryCandidateFile(f) {
@@ -993,7 +1046,7 @@ class ThumbSyncApp {
     if (name === 'custom_logos.json') return false;
     if (name === 'keyword_rules.json') return false;
 
-    return name.includes('historico') || name.includes('history') || name.includes('untitled') || name.endsWith('.json');
+    return name.includes('historico') || name.includes('history');
   }
 
   mergeDriveHistory(driveHistory) {
@@ -1108,7 +1161,7 @@ class ThumbSyncApp {
           for (const hFile of historyCandidateFiles) {
             try {
               const historyText = await driveClient.downloadTextFile(hFile.id);
-              const driveHistory = JSON.parse(historyText);
+              const driveHistory = this.parseHistoryText(historyText);
               if (Array.isArray(driveHistory) && (driveHistory.length === 0 || driveHistory.some(i => i && (i.displayName || i.isHistoryItem || i.providerName)))) {
                 this.mergeDriveHistory(driveHistory);
                 if (hFile.name.toLowerCase() === this.config.historyFileName.toLowerCase()) {
@@ -1369,25 +1422,25 @@ class ThumbSyncApp {
     this.addLog(`Sincronizando com o seu Google Drive...`);
     this.render();
 
-    // Tentar obter informações do perfil logado via API do Drive
     try {
-      const aboutRes = await driveClient.fetchWithAuth('https://www.googleapis.com/drive/v3/about?fields=user');
-      if (aboutRes.ok) {
-        const aboutData = await aboutRes.json();
-        if (aboutData.user) {
-          this.state.googleUser = aboutData.user;
-          if (aboutData.user.emailAddress) {
-            localStorage.setItem('thumbsync_user_email', aboutData.user.emailAddress);
+      // Tentar obter informações do perfil logado via API do Drive
+      try {
+        const aboutRes = await driveClient.fetchWithAuth('https://www.googleapis.com/drive/v3/about?fields=user');
+        if (aboutRes.ok) {
+          const aboutData = await aboutRes.json();
+          if (aboutData.user) {
+            this.state.googleUser = aboutData.user;
+            if (aboutData.user.emailAddress) {
+              localStorage.setItem('thumbsync_user_email', aboutData.user.emailAddress);
+            }
+            localStorage.setItem('thumbsync_google_user', JSON.stringify(aboutData.user));
+            this.addLog(`Perfil reconhecido: ${aboutData.user.displayName || aboutData.user.emailAddress}`);
           }
-          localStorage.setItem('thumbsync_google_user', JSON.stringify(aboutData.user));
-          this.addLog(`Perfil reconhecido: ${aboutData.user.displayName || aboutData.user.emailAddress}`);
         }
+      } catch (userErr) {
+        console.warn("[ThumbSync] Não foi possível verificar o perfil do usuário Google:", userErr.message);
       }
-    } catch (userErr) {
-      console.warn("[ThumbSync] Não foi possível verificar o perfil do usuário Google:", userErr.message);
-    }
 
-    try {
       this.addLog(`Buscando pasta '${this.config.folderName}' no Drive...`);
       const folderId = await driveClient.findOrCreateFolder(this.config.folderName);
       this.state.thumbsFolderId = folderId;
@@ -1444,7 +1497,10 @@ class ThumbSyncApp {
         this.state.tagsFileId = tagsFile.id;
         try {
           const tagsText = await driveClient.downloadTextFile(tagsFile.id);
-          this.state.customTags = JSON.parse(tagsText);
+          const parsedTags = this.safeJsonParse(tagsText, null);
+          if (parsedTags && typeof parsedTags === 'object') {
+            this.state.customTags = parsedTags;
+          }
         } catch (e) {
           this.addLog("Aviso: Falha ao processar arquivo de tags. Usando cache local.");
         }
@@ -1459,7 +1515,7 @@ class ThumbSyncApp {
         for (const hFile of historyCandidateFiles) {
           try {
             const historyText = await driveClient.downloadTextFile(hFile.id);
-            const driveHistory = JSON.parse(historyText);
+            const driveHistory = this.parseHistoryText(historyText);
             if (Array.isArray(driveHistory) && (driveHistory.length === 0 || driveHistory.some(i => i && (i.displayName || i.isHistoryItem || i.providerName)))) {
               this.mergeDriveHistory(driveHistory);
               if (hFile.name.toLowerCase() === this.config.historyFileName.toLowerCase()) {
@@ -1481,7 +1537,7 @@ class ThumbSyncApp {
         for (const dFile of datesFiles) {
           try {
             const datesText = await driveClient.downloadTextFile(dFile.id);
-            const driveDates = JSON.parse(datesText);
+            const driveDates = this.safeJsonParse(datesText, null);
             if (typeof driveDates === 'object' && driveDates !== null) {
               this.state.itemAddedDates = { ...driveDates, ...this.state.itemAddedDates };
             }
@@ -1521,7 +1577,7 @@ class ThumbSyncApp {
         for (const eFile of emersonAccountsFiles) {
           try {
             const content = await driveClient.downloadTextFile(eFile.id);
-            const parsed = JSON.parse(content);
+            const parsed = this.safeJsonParse(content, []);
             if (Array.isArray(parsed)) {
               driveEmersonAccounts.push(...parsed);
             }
@@ -1603,7 +1659,10 @@ class ThumbSyncApp {
         this.state.tagsFileId = tagsFile.id;
         try {
           const tagsText = await driveClient.downloadTextFile(tagsFile.id);
-          this.state.customTags = JSON.parse(tagsText);
+          const parsedTags = this.safeJsonParse(tagsText, null);
+          if (parsedTags && typeof parsedTags === 'object') {
+            this.state.customTags = parsedTags;
+          }
         } catch (e) {
           console.error("Erro ao baixar tags isoladamente", e);
         }
