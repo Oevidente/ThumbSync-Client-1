@@ -102,14 +102,15 @@ export const firebaseService = {
       return null;
     }
     try {
-      const [lista, tags, history, dates, emerson, admin_accs, collapsed_andre] = await Promise.all([
+      const [lista, tags, history, dates, emerson, admin_accs, collapsed_andre, driveFiles] = await Promise.all([
         this.loadData('lista'),
         this.loadData('tags'),
         this.loadData('history'),
         this.loadData('dates'),
         this.loadData('emerson_accounts'),
         this.loadData('admin_accounts'),
-        this.loadData('collapsed_providers_andre')
+        this.loadData('collapsed_providers_andre'),
+        this.loadData('drive_files')
       ]);
 
       return {
@@ -119,7 +120,8 @@ export const firebaseService = {
         dates,
         emerson,
         admin_accs,
-        collapsed_andre
+        collapsed_andre,
+        driveFiles
       };
     } catch (e) {
       console.warn("Erro ao carregar dados do Firebase:", e);
