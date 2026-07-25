@@ -26,6 +26,34 @@ export class DriveApiClient {
     return !!this.accessToken;
   }
 
+  async queryFiles(q, fields = 'files(id,name)', pageSize = 1000) {
+    const files = [];
+    let pageToken = '';
+
+    do {
+      const params = new URLSearchParams({
+        q,
+        fields: `nextPageToken,${fields}`,
+        pageSize: String(pageSize)
+      });
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+
+      const url = `https://www.googleapis.com/drive/v3/files?${params.toString()}`;
+      const res = await this.fetchWithAuth(url);
+      if (!res.ok) {
+        throw new Error(`Erro ao consultar arquivos no Drive: ${res.statusText}`);
+      }
+
+      const data = await res.json();
+      files.push(...(data.files || []));
+      pageToken = data.nextPageToken || '';
+    } while (pageToken);
+
+    return files;
+  }
+
   async fetchWithAuth(url, options = {}) {
     if (!this.accessToken) {
       throw new Error("Usuário não autenticado no Google Drive.");
@@ -50,16 +78,17 @@ export class DriveApiClient {
    */
   async findOrCreateFolder(folderName) {
     const q = `name = '${folderName.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
-    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)`;
+    const files = await this.queryFiles(q, 'files(id,name)');
 
-    const res = await this.fetchWithAuth(url);
-    if (!res.ok) {
-      throw new Error(`Erro ao buscar pasta no Drive: ${res.statusText}`);
+    if (files.length > 0) {
+      return files[0].id;
     }
-    const data = await res.json();
 
-    if (data.files && data.files.length > 0) {
-      return data.files[0].id;
+    const folderNameLower = folderName.toLowerCase();
+    const allFolders = await this.queryFiles(`mimeType = 'application/vnd.google-apps.folder' and trashed = false`, 'files(id,name)');
+    const caseInsensitiveMatch = allFolders.find(f => (f.name || '').toLowerCase() === folderNameLower);
+    if (caseInsensitiveMatch) {
+      return caseInsensitiveMatch.id;
     }
 
     // Criar pasta
@@ -85,16 +114,17 @@ export class DriveApiClient {
    */
   async findOrCreateSubfolder(folderName, parentFolderId) {
     const q = `name = '${folderName.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and '${parentFolderId}' in parents and trashed = false`;
-    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)`;
+    const files = await this.queryFiles(q, 'files(id,name)');
 
-    const res = await this.fetchWithAuth(url);
-    if (!res.ok) {
-      throw new Error(`Erro ao buscar subpasta no Drive: ${res.statusText}`);
+    if (files.length > 0) {
+      return files[0].id;
     }
-    const data = await res.json();
 
-    if (data.files && data.files.length > 0) {
-      return data.files[0].id;
+    const folderNameLower = folderName.toLowerCase();
+    const siblingFolders = await this.queryFiles(`mimeType = 'application/vnd.google-apps.folder' and '${parentFolderId}' in parents and trashed = false`, 'files(id,name)');
+    const caseInsensitiveMatch = siblingFolders.find(f => (f.name || '').toLowerCase() === folderNameLower);
+    if (caseInsensitiveMatch) {
+      return caseInsensitiveMatch.id;
     }
 
     // Criar subpasta com pai especificado
@@ -121,14 +151,7 @@ export class DriveApiClient {
    */
   async listFilesInFolder(folderId) {
     const q = `'${folderId}' in parents and trashed = false`;
-    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,size,modifiedTime,thumbnailLink,webContentLink)&pageSize=1000`;
-
-    const res = await this.fetchWithAuth(url);
-    if (!res.ok) {
-      throw new Error(`Erro ao listar arquivos do Drive: ${res.statusText}`);
-    }
-    const data = await res.json();
-    return data.files || [];
+    return await this.queryFiles(q, 'files(id,name,mimeType,size,modifiedTime,thumbnailLink,webContentLink)', 1000);
   }
 
   /**
@@ -518,6 +541,8 @@ class ThumbSyncApp {
     const savedFolderName = localStorage.getItem('thumbsync_folder_name') || 'Thumbs';
     const savedListFileName = localStorage.getItem('thumbsync_list_file_name') || 'lista.txt';
     const savedTagsFileName = localStorage.getItem('thumbsync_tags_file_name') || 'tags.json';
+    const savedHistoryFileName = localStorage.getItem('thumbsync_history_file_name') || 'historico.json';
+    const savedAddedDatesFileName = localStorage.getItem('thumbsync_added_dates_file_name') || 'added_dates.json';
     const cachedList = localStorage.getItem('thumbsync_cached_list_content') || DEFAULT_LIST_CONTENT;
 
     this.config = {
@@ -525,6 +550,8 @@ class ThumbSyncApp {
       folderName: savedFolderName,
       listFileName: savedListFileName,
       tagsFileName: savedTagsFileName,
+      historyFileName: savedHistoryFileName,
+      addedDatesFileName: savedAddedDatesFileName,
     };
 
     this.state.listContent = cachedList;
@@ -546,15 +573,15 @@ class ThumbSyncApp {
       this.state.customTags = {};
     }
     try {
-      this.state.historyItems = JSON.parse(localStorage.getItem('thumbsync_history_items')) || [];
+      const savedCollapsed = localStorage.getItem('thumbsync_collapsed_providers');
+      if (savedCollapsed) {
+        this.state.collapsedProviderKeys = new Set(JSON.parse(savedCollapsed));
+      }
     } catch (e) {
-      this.state.historyItems = [];
+      this.state.collapsedProviderKeys = new Set();
     }
-    try {
-      this.state.itemAddedDates = JSON.parse(localStorage.getItem('thumbsync_item_added_dates')) || {};
-    } catch (e) {
-      this.state.itemAddedDates = {};
-    }
+    this.state.historyItems = [];
+    this.state.itemAddedDates = {};
 
     // Unificar e garantir que os dados do histórico fornecidos estejam sempre presentes
     this.ensureSeedHistoryAndDates();
@@ -578,12 +605,12 @@ class ThumbSyncApp {
     localStorage.setItem('thumbsync_folder_name', this.config.folderName);
     localStorage.setItem('thumbsync_list_file_name', this.config.listFileName);
     localStorage.setItem('thumbsync_tags_file_name', this.config.tagsFileName);
+    localStorage.setItem('thumbsync_history_file_name', this.config.historyFileName || 'historico.json');
+    localStorage.setItem('thumbsync_added_dates_file_name', this.config.addedDatesFileName || 'added_dates.json');
     localStorage.setItem('thumbsync_cached_list_content', this.state.listContent);
     localStorage.setItem('thumbsync_custom_tags', JSON.stringify(this.state.customTags || {}));
-    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
-    localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
-    localStorage.setItem('thumbsync_filter_tag', this.state.filterTag || 'todos');
-    localStorage.setItem('thumbsync_filter_date', this.state.filterDate || 'recent');
+    this.state.filterTag = this.state.filterTag || 'todos';
+    this.state.filterDate = this.state.filterDate || 'recent';
   }
 
   async loadDataFromFirebase() {
@@ -619,6 +646,14 @@ class ThumbSyncApp {
           localStorage.setItem('thumbsync_emerson_accounts', JSON.stringify(combined));
           loadedAny = true;
         }
+        if (data.collapsed_andre && Array.isArray(data.collapsed_andre.items)) {
+          const profile = this.getProfile();
+          if (profile.isAdmin || profile.email === 'andreluiz1902@gmail.com') {
+            this.state.collapsedProviderKeys = new Set(data.collapsed_andre.items);
+            localStorage.setItem('thumbsync_collapsed_providers', JSON.stringify(data.collapsed_andre.items));
+            loadedAny = true;
+          }
+        }
 
         this.state.activeDatabase = 'Firebase';
         this.addLog("Dados sincronizados com o Firebase Firestore.");
@@ -647,10 +682,17 @@ class ThumbSyncApp {
       const p4 = firebaseService.saveData('dates', { data: this.state.itemAddedDates || {} });
       const p5 = firebaseService.saveData('emerson_accounts', { items: this.getEmersonAccounts() || [] });
 
-      const results = await Promise.all([p1, p2, p3, p4, p5]);
+      const profile = this.getProfile();
+      let p6 = Promise.resolve(true);
+      if (profile.isAdmin || profile.email === 'andreluiz1902@gmail.com') {
+        const items = Array.from(this.state.collapsedProviderKeys);
+        p6 = firebaseService.saveData('collapsed_providers_andre', { items });
+      }
+
+      const results = await Promise.all([p1, p2, p3, p4, p5, p6]);
       if (results.every(r => r === true)) {
         this.state.activeDatabase = 'Firebase';
-        this.addLog("Todos os 5 arquivos foram sincronizados no Firebase Firestore.");
+        this.addLog("Todos os arquivos foram sincronizados no Firebase Firestore.");
       } else {
         this.state.activeDatabase = 'Google Drive (Fallback)';
         this.addLog("Aviso: Falha parcial no Firebase. O Google Drive está operando como BD de fallback.");
@@ -658,6 +700,24 @@ class ThumbSyncApp {
     } catch (e) {
       console.warn("Erro ao sincronizar dados com o Firebase:", e);
       this.state.activeDatabase = 'Google Drive (Fallback)';
+    }
+  }
+
+  async saveCollapsedProviders() {
+    const profile = this.getProfile();
+    const items = Array.from(this.state.collapsedProviderKeys);
+    
+    // Save locally for instant persistency
+    localStorage.setItem('thumbsync_collapsed_providers', JSON.stringify(items));
+
+    // Persist to database if André Luiz
+    if (profile.isAdmin || profile.email === 'andreluiz1902@gmail.com') {
+      try {
+        await firebaseService.saveData('collapsed_providers_andre', { items });
+        this.addLog("Estado de recolhimento das listas salvo no Firebase.");
+      } catch (e) {
+        console.warn("Erro ao salvar estado de recolhimento no Firebase:", e);
+      }
     }
   }
 
@@ -796,14 +856,8 @@ class ThumbSyncApp {
     if (!this.state.itemAddedDates) this.state.itemAddedDates = {};
     this.state.itemAddedDates = { ...seedAddedDates, ...this.state.itemAddedDates };
 
-    const historyAlreadySet = localStorage.getItem('thumbsync_history_already_set') === 'true';
-    if (!historyAlreadySet) {
-      if (!this.state.historyItems || this.state.historyItems.length === 0) {
-        this.state.historyItems = seedHistoryItems;
-      }
-      localStorage.setItem('thumbsync_history_already_set', 'true');
-    } else if (this.state.historyItems && this.state.historyItems.length > 0) {
-      localStorage.setItem('thumbsync_history_already_set', 'true');
+    if (!this.state.historyItems || this.state.historyItems.length === 0) {
+      this.state.historyItems = seedHistoryItems;
     }
 
     if (this.state.historyItems) {
@@ -817,9 +871,6 @@ class ThumbSyncApp {
         }
       });
     }
-
-    localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates));
-    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
   }
 
   getTodayDateString() {
@@ -871,8 +922,6 @@ class ThumbSyncApp {
   }
 
   async saveAddedDates() {
-    localStorage.setItem('thumbsync_item_added_dates', JSON.stringify(this.state.itemAddedDates || {}));
-
     // Sincronização Dupla: Firebase Firestore
     try {
       const fbOk = await firebaseService.saveData('dates', { data: this.state.itemAddedDates || {} });
@@ -899,8 +948,6 @@ class ThumbSyncApp {
   }
 
   async saveHistory() {
-    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems || []));
-
     // Sincronização Dupla: Firebase Firestore
     try {
       const fbOk = await firebaseService.saveData('history', { items: this.state.historyItems || [] });
@@ -932,9 +979,12 @@ class ThumbSyncApp {
   isHistoryCandidateFile(f) {
     if (!f || !f.name) return false;
     const name = f.name.toLowerCase();
-    if (name === this.config.tagsFileName.toLowerCase()) return false;
-    if (name === this.config.addedDatesFileName.toLowerCase()) return false;
-    if (name === this.config.listFileName.toLowerCase()) return false;
+    const tagsFileName = (this.config.tagsFileName || 'tags.json').toLowerCase();
+    const addedDatesFileName = (this.config.addedDatesFileName || 'added_dates.json').toLowerCase();
+    const listFileName = (this.config.listFileName || 'lista.txt').toLowerCase();
+    if (name === tagsFileName) return false;
+    if (name === addedDatesFileName) return false;
+    if (name === listFileName) return false;
     if (name === 'emerson_accounts.json') return false;
     if (name === 'custom_logos.json') return false;
     if (name === 'keyword_rules.json') return false;
@@ -964,10 +1014,6 @@ class ThumbSyncApp {
       }
     });
     this.state.historyItems = Array.from(map.values());
-    localStorage.setItem('thumbsync_history_items', JSON.stringify(this.state.historyItems));
-    if (this.state.historyItems.length > 0) {
-      localStorage.setItem('thumbsync_history_already_set', 'true');
-    }
   }
 
   async handleImportHistoryFiles(files) {
@@ -1347,7 +1393,7 @@ class ThumbSyncApp {
       const subfolders = [];
 
       files.forEach(f => {
-        if (f.mimeType === 'application/vnd.google-apps.folder') {
+        if (this.isDriveFolder(f)) {
           subfolders.push(f);
         } else {
           directFiles.push(f);
@@ -1367,10 +1413,12 @@ class ThumbSyncApp {
           const subFiles = await driveClient.listFilesInFolder(subfolder.id);
 
           // Sincronizar os resultados de forma segura para o array principal
-          const processedSubFiles = subFiles.map(sf => ({
-            ...sf,
-            providerName: subfolder.name
-          }));
+          const processedSubFiles = subFiles
+            .filter(sf => this.isDriveWebpFile(sf))
+            .map(sf => ({
+              ...sf,
+              providerName: subfolder.name
+            }));
 
           allFiles.push(...processedSubFiles);
           this.addLog(`Provedor '${subfolder.name}': ${processedSubFiles.length} miniaturas carregadas.`);
@@ -1646,7 +1694,7 @@ class ThumbSyncApp {
       const directFiles = [];
       const subfolders = [];
       rootFiles.forEach(f => {
-        if (f.mimeType === 'application/vnd.google-apps.folder') {
+        if (this.isDriveFolder(f)) {
           subfolders.push(f);
         } else {
           directFiles.push(f);
@@ -1660,10 +1708,12 @@ class ThumbSyncApp {
       await Promise.all(subfolders.map(async (subfolder) => {
         try {
           const subFiles = await driveClient.listFilesInFolder(subfolder.id);
-          const processed = subFiles.map(sf => ({
-            ...sf,
-            providerName: subfolder.name
-          }));
+          const processed = subFiles
+            .filter(sf => this.isDriveWebpFile(sf))
+            .map(sf => ({
+              ...sf,
+              providerName: subfolder.name
+            }));
           allFiles.push(...processed);
         } catch (e) {
           // ignora erro em subpasta isolada
@@ -1671,14 +1721,8 @@ class ThumbSyncApp {
       }));
 
       // 4. Comparar os arquivos .webp e lista.txt encontrados com o estado atual
-      const getFingerprint = (files) => (files || [])
-        .filter(f => f.mimeType === 'image/webp' || f.name.toLowerCase() === this.config.listFileName.toLowerCase())
-        .map(f => `${f.id}:${f.name}:${f.modifiedTime || f.size || ''}`)
-        .sort()
-        .join('|');
-
-      const newFingerprint = getFingerprint(allFiles);
-      const currentFingerprint = getFingerprint(this.state.driveFiles);
+      const newFingerprint = this.getDriveFilesFingerprint(allFiles);
+      const currentFingerprint = this.getDriveFilesFingerprint(this.state.driveFiles);
 
       let driveFilesChanged = newFingerprint !== currentFingerprint;
 
@@ -1703,6 +1747,23 @@ class ThumbSyncApp {
   /**
    * Reconstrói catálogo unificando o arquivo lista.txt com as artes encontradas no Drive
    */
+  isDriveFolder(file) {
+    return file?.mimeType === 'application/vnd.google-apps.folder';
+  }
+
+  isDriveWebpFile(file) {
+    const name = String(file?.name || '').toLowerCase();
+    return file?.mimeType === 'image/webp' || name.endsWith('.webp');
+  }
+
+  getDriveFilesFingerprint(files) {
+    return (files || [])
+      .filter(f => this.isDriveWebpFile(f) || (f.name || '').toLowerCase() === (this.config.listFileName || 'lista.txt').toLowerCase())
+      .map(f => `${f.id || ''}:${f.name || ''}:${f.modifiedTime || f.size || ''}:${f.providerName || ''}`)
+      .sort()
+      .join('|');
+  }
+
   syncLocalCatalog() {
     const oldCatalogItems = this.state.catalogItems || [];
     const oldWebpStatus = new Map(oldCatalogItems.map(item => [item.id, item.hasWebp]));
@@ -1758,7 +1819,7 @@ class ThumbSyncApp {
 
     this.state.priorityProvidersSet = priorityProvidersSet;
 
-    const driveFiles = this.state.driveFiles;
+    const driveFiles = this.state.driveFiles || [];
     const itemsMap = new Map();
 
     listGames.forEach(game => {
@@ -1778,7 +1839,7 @@ class ThumbSyncApp {
     });
 
     driveFiles.forEach(file => {
-      if (file.mimeType !== 'image/webp') return;
+      if (!this.isDriveWebpFile(file)) return;
 
       const baseName = file.name.replace(/\.webp$/i, '');
       const normName = this.normalizeName(baseName);
@@ -2118,19 +2179,6 @@ class ThumbSyncApp {
         }
       } else {
         this.state.isSavingTag = false;
-      }
-    }
-  }
-
-  async setActiveTab(tab) {
-    const prevTab = this.state.activeTab;
-    this.state.activeTab = tab;
-    this.render();
-
-    if (tab === 'catalog') this.state.catalogPage = 1;
-    if (tab === 'catalog' && prevTab !== 'catalog') {
-      if (!this.state.useMock && driveClient.isAuthenticated()) {
-        await this.syncWithGoogleDrive();
       }
     }
   }
@@ -3173,8 +3221,48 @@ class ThumbSyncApp {
     }
   }
 
+  saveScrollState() {
+    if ((this._renderDepth || 0) > 0) return;
+    this.savedScrolls = this.savedScrolls || {};
+    const main = document.getElementById('main-scroll-container');
+    if (main) {
+      this.savedScrolls.mainScrollY = main.scrollTop;
+      this.savedScrolls.mainScrollX = main.scrollLeft;
+    }
+    const horizontal = document.getElementById('mural-horizontal-scroll');
+    if (horizontal) {
+      this.savedScrolls.muralScrollX = horizontal.scrollLeft;
+      this.savedScrolls.muralScrollY = horizontal.scrollTop;
+    }
+    this.savedScrolls.windowY = window.scrollY;
+    this.savedScrolls.windowX = window.scrollX;
+  }
+
+  restoreScrollState() {
+    if ((this._renderDepth || 0) > 0) return;
+    if (!this.savedScrolls) return;
+    requestAnimationFrame(() => {
+      if (this.savedScrolls.windowY !== undefined) {
+        window.scrollTo(this.savedScrolls.windowX || 0, this.savedScrolls.windowY || 0);
+      }
+      const main = document.getElementById('main-scroll-container');
+      if (main && this.savedScrolls.mainScrollY !== undefined) {
+        main.scrollTop = this.savedScrolls.mainScrollY;
+        main.scrollLeft = this.savedScrolls.mainScrollX || 0;
+      }
+      const horizontal = document.getElementById('mural-horizontal-scroll');
+      if (horizontal && this.savedScrolls.muralScrollX !== undefined) {
+        horizontal.scrollLeft = this.savedScrolls.muralScrollX;
+        horizontal.scrollTop = this.savedScrolls.muralScrollY || 0;
+      }
+    });
+  }
+
   // --- HTML DRAW PIPELINE ---
   render() {
+    this._renderDepth = (this._renderDepth || 0);
+    this.saveScrollState();
+    this._renderDepth++;
     const root = document.getElementById('root');
     if (!root) return;
 
@@ -3565,7 +3653,7 @@ class ThumbSyncApp {
           </div>
 
           <!-- TAB CONTENT DISPLAY FRAME -->
-          <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 md:p-8 pb-32 lg:pb-12 custom-scrollbar relative z-0 w-full">
+          <div id="main-scroll-container" class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 md:p-8 pb-32 lg:pb-12 custom-scrollbar relative z-0 w-full">
             <div id="tab-content" class="w-full"></div>
           </div>
         </main>
@@ -3764,14 +3852,23 @@ class ThumbSyncApp {
       this._assistantStarted = true;
       this.startAssistantMessages();
     }
+    this._renderDepth--;
+    this.restoreScrollState();
   }
 
   setActiveTab(tab) {
+    const prevTab = this.state.activeTab;
+
     if (tab === 'settings' && !this.isAdmin()) {
       this.state.activeTab = 'catalog';
+      this.state.catalogPage = 1;
       this.render();
+      if (prevTab !== 'catalog' && driveClient.isAuthenticated() && !this.state.isLoading) {
+        this.syncWithGoogleDrive();
+      }
       return;
     }
+
     if (tab === 'history') {
       this.state.activeTab = 'list_manager';
       this.state.muralSubTab = 'history';
@@ -3781,7 +3878,22 @@ class ThumbSyncApp {
     } else {
       this.state.activeTab = tab;
     }
+
+    if (this.state.activeTab === 'catalog') {
+      this.state.catalogPage = 1;
+    }
+
     this.render();
+
+    if (
+      this.state.activeTab === 'catalog' &&
+      prevTab !== 'catalog' &&
+      !this.state.useMock &&
+      driveClient.isAuthenticated() &&
+      !this.state.isLoading
+    ) {
+      this.syncWithGoogleDrive();
+    }
   }
 
   renderNavItem(tab, label, iconHtml, badgeHtml = '') {
@@ -3808,6 +3920,9 @@ class ThumbSyncApp {
   }
 
   renderActiveTab() {
+    this._renderDepth = (this._renderDepth || 0);
+    this.saveScrollState();
+    this._renderDepth++;
     const contentFrame = document.getElementById('tab-content');
     if (!contentFrame) return;
 
@@ -3846,6 +3961,8 @@ class ThumbSyncApp {
     }
 
     this.bindTabEvents();
+    this._renderDepth--;
+    this.restoreScrollState();
   }
 
   /**
@@ -4621,7 +4738,7 @@ class ThumbSyncApp {
             ` : groupsList.length === 0 ? `
               <div class="py-24 text-center italic text-zinc-600 text-xs">Nenhum provedor cadastrado ainda. Crie um novo provedor acima.</div>
             ` : `
-              <div class="flex overflow-x-auto items-start gap-6 pb-6 custom-scrollbar snap-x">
+              <div id="mural-horizontal-scroll" class="flex overflow-x-auto items-start gap-6 pb-6 custom-scrollbar snap-x">
               ${groupsList.map(([providerName, games]) => {
       const providerKey = this.normalizeName(providerName);
       const providerAttr = encodeURIComponent(providerKey);
@@ -5804,6 +5921,7 @@ class ThumbSyncApp {
             this.state.collapsedProviderKeys.add(providerKey);
           }
 
+          this.saveCollapsedProviders();
           this.renderActiveTab();
         };
 
