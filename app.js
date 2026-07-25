@@ -3616,8 +3616,11 @@ class ThumbSyncApp {
                 </svg>
               </div>
               <div>
-                <h3 class="text-sm font-black tracking-wide leading-none text-white font-sans">ThumbSync</h3>
-                <span class="text-[9px] text-[#10b981] font-bold uppercase tracking-wider mt-1 block">Download & Demandas</span>
+                <div class="flex items-center gap-1.5 mb-1">
+                  <h3 class="text-sm font-black tracking-wide leading-none text-white font-sans">ThumbSync</h3>
+                  <span class="text-[8px] bg-white/10 text-zinc-300 font-bold px-1 py-0.5 rounded border border-white/5 uppercase tracking-wider leading-none">Beta 2.0</span>
+                </div>
+                <span class="text-[9px] text-[#10b981] font-bold uppercase tracking-wider block">Download & Demandas</span>
               </div>
             </div>
 
@@ -3730,8 +3733,9 @@ class ThumbSyncApp {
             </div>
 
             <!-- Apple-style Center Title for Mobile -->
-            <div class="lg:hidden absolute left-1/2 -translate-x-1/2 flex items-center justify-center">
+            <div class="lg:hidden absolute left-1/2 -translate-x-1/2 flex items-center justify-center gap-1.5">
               <span class="text-xs font-black tracking-tight text-white font-sans pointer-events-none">ThumbSync</span>
+              <span class="text-[8px] bg-white/10 text-zinc-300 font-bold px-1 py-0.5 rounded border border-white/5 uppercase tracking-wider leading-none">Beta 2.0</span>
             </div>
 
             <div class="flex items-center gap-3">
