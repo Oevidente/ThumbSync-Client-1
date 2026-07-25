@@ -1212,7 +1212,7 @@ class ThumbSyncApp {
 
   async restoreItemFromHistory(historyItem) {
     if (!historyItem) return;
-    this.addLog(`Restaurando '${historyItem.displayName}' do Histórico para o Mural de Jogos...`);
+    this.addLog(`Restaurando '${historyItem.displayName}' do Histórico para a aba de Demandas...`);
 
     this.state.historyItems = (this.state.historyItems || []).filter(i => i.id !== historyItem.id);
     await this.saveHistory();
@@ -1223,7 +1223,7 @@ class ThumbSyncApp {
     this.closePreviewModal();
     this.syncLocalCatalog();
     this.render();
-    alert(`"${historyItem.displayName}" foi restaurado do Histórico com sucesso e voltou para o Mural de Jogos!`);
+    alert(`"${historyItem.displayName}" foi restaurado do Histórico com sucesso e voltou para a aba de Demandas!`);
   }
 
   addLog(message) {
@@ -3135,7 +3135,7 @@ class ThumbSyncApp {
    * Remove da lista todos os jogos que já possuem arquivo .webp correspondente no Drive.
    */
   async handleClearFinishedGames() {
-    const isConfirmed = confirm(`Deseja remover da lista todos os jogos que já possuem miniaturas (.webp) no Drive?\n\nEstes jogos serão movidos para o Histórico de Concluídos (separados por dia de adição) e removidos do Mural de Demandas.`);
+    const isConfirmed = confirm(`Deseja remover da lista todos os jogos que já possuem miniaturas (.webp) no Drive?\n\nEstes jogos serão movidos para o Histórico de Concluídos (separados por dia de adição) e removidos das Demandas.`);
     if (!isConfirmed) return;
 
     await this.fetchLatestListContent();
@@ -3440,7 +3440,7 @@ class ThumbSyncApp {
                 <div class="flex items-start gap-3 bg-white/5 p-4 rounded-2xl border border-white/5">
                   <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-500 flex items-center justify-center shrink-0 font-bold text-xs mt-0.5">1</span>
                   <div>
-                    <strong class="text-white text-xs block mb-1">Mural de Jogos</strong>
+                    <strong class="text-white text-xs block mb-1">Demandas</strong>
                     <span class="text-zinc-500 text-[10px] leading-relaxed block">Cadastre os provedores e os jogos que deseja manter no catálogo. Você pode importar planilhas ou adicionar manualmente.</span>
                   </div>
                 </div>
@@ -3616,11 +3616,8 @@ class ThumbSyncApp {
                 </svg>
               </div>
               <div>
-                <div class="flex items-center gap-1.5 mb-1">
-                  <h3 class="text-sm font-black tracking-wide leading-none text-white font-sans">ThumbSync</h3>
-                  <span class="text-[8px] bg-white/10 text-zinc-300 font-bold px-1 py-0.5 rounded border border-white/5 uppercase tracking-wider leading-none">Beta 2.0</span>
-                </div>
-                <span class="text-[9px] text-[#10b981] font-bold uppercase tracking-wider block">Download & Demandas</span>
+                <h3 class="text-sm font-black tracking-wide leading-none text-white font-sans">ThumbSync</h3>
+                <span class="text-[9px] text-[#10b981] font-bold uppercase tracking-wider mt-1 block">Download & Demandas</span>
               </div>
             </div>
 
@@ -3646,7 +3643,7 @@ class ThumbSyncApp {
               `, `
                 <span class="ml-auto text-[9px] px-1.5 py-0.5 rounded bg-white/10 text-white font-bold">${this.state.catalogItems.filter(i => i.hasWebp).length}</span>
               `)}
-              ${this.renderNavItem('list_manager', 'Mural de Jogos', `
+              ${this.renderNavItem('list_manager', 'Demandas', `
                 <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                 </svg>
@@ -3688,7 +3685,12 @@ class ThumbSyncApp {
           </div>
 
           <!-- Bottom account control -->
-          <div class="border-t border-white/[0.05] pt-4 flex flex-col gap-2 relative z-10 w-full select-none">
+          <div class="border-t border-white/[0.05] pt-3 flex flex-col gap-2 relative z-10 w-full select-none">
+            <!-- Selo Versão Beta 2.0 -->
+            <div class="flex items-center justify-between px-1 mb-1">
+              <span class="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500 font-sans">Versão do App</span>
+              <span class="px-2 py-0.5 bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[8px] font-mono font-bold tracking-wider rounded-md uppercase shadow-sm">Beta 2.0</span>
+            </div>
             ${this.state.gdriveConnected ? `
               <div class="flex flex-col gap-1.5 bg-white/[0.015] border border-white/[0.04] p-3 rounded-2xl w-full">
                 <div class="flex items-center gap-2.5 min-w-0">
@@ -3733,9 +3735,9 @@ class ThumbSyncApp {
             </div>
 
             <!-- Apple-style Center Title for Mobile -->
-            <div class="lg:hidden absolute left-1/2 -translate-x-1/2 flex items-center justify-center gap-1.5">
-              <span class="text-xs font-black tracking-tight text-white font-sans pointer-events-none">ThumbSync</span>
-              <span class="text-[8px] bg-white/10 text-zinc-300 font-bold px-1 py-0.5 rounded border border-white/5 uppercase tracking-wider leading-none">Beta 2.0</span>
+            <div class="lg:hidden absolute left-1/2 -translate-x-1/2 flex flex-col items-center justify-center">
+              <span class="px-1.5 py-0.2 bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[7px] font-mono font-bold tracking-wider rounded uppercase mb-0.5">Beta 2.0</span>
+              <span class="text-xs font-black tracking-tight text-white font-sans pointer-events-none leading-none">ThumbSync</span>
             </div>
 
             <div class="flex items-center gap-3">
@@ -3797,7 +3799,7 @@ class ThumbSyncApp {
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
           `)}
-          ${this.renderMobileNavItem('list_manager', 'Mural', `
+          ${this.renderMobileNavItem('list_manager', 'Demandas', `
             <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
             </svg>
@@ -3938,7 +3940,7 @@ class ThumbSyncApp {
                   </svg>
                 </div>
                 <p class="text-[11px] text-zinc-300 leading-relaxed">
-                  Na aba <strong class="text-white font-bold">Mural/Lista</strong>, use o botão de estrela para marcar jogos como <strong class="text-yellow-400 font-bold">Prioridade</strong>. Eles serão agrupados no topo para facilitar a organização das artes mais urgentes.
+                  Na aba <strong class="text-white font-bold">Demandas</strong>, use o botão de estrela para marcar jogos como <strong class="text-yellow-400 font-bold">Prioridade</strong>. Eles serão agrupados no topo para facilitar a organização das artes mais urgentes.
                 </p>
               </div>
 
@@ -3950,7 +3952,7 @@ class ThumbSyncApp {
                   </svg>
                 </div>
                 <p class="text-[11px] text-zinc-300 leading-relaxed">
-                  Se um jogo não tiver arte, marque-o como <strong class="text-orange-400 font-bold">Não Encontrado</strong> no Mural/Lista. Eles ficarão em uma seção separada para não poluir os provedores e você lembrar de ignorá-los.
+                  Se um jogo não tiver arte, marque-o como <strong class="text-orange-400 font-bold">Não Encontrado</strong> na aba de Demandas. Eles ficarão em uma seção separada para não poluir os provedores e você lembrar de ignorá-los.
                 </p>
               </div>
             </div>
@@ -4097,6 +4099,24 @@ class ThumbSyncApp {
     this.restoreScrollState();
   }
 
+  updateQuickFilterButtonsUI() {
+    const filterStatus = this.state.filterStatus || 'todos';
+    const buttons = document.querySelectorAll('.quick-filter-btn');
+    buttons.forEach(btn => {
+      const fv = btn.getAttribute('data-quick-filter');
+      const isSelected = (fv === filterStatus);
+      if (fv === 'todos') {
+        btn.className = `quick-filter-btn px-4 py-2 rounded-full text-xs font-bold transition-all duration-200 cursor-pointer ${isSelected ? 'bg-white text-black font-extrabold shadow-md shadow-white/10 scale-105' : 'bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'}`;
+      } else if (fv === 'com_arte') {
+        btn.className = `quick-filter-btn flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold transition-all duration-200 cursor-pointer ${isSelected ? 'bg-[#10b981] text-black font-extrabold shadow-md shadow-[#10b981]/25 scale-105' : 'bg-[#10b981]/10 text-[#10b981] hover:bg-[#10b981]/20 border border-[#10b981]/20'}`;
+      } else if (fv === 'sem_arte') {
+        btn.className = `quick-filter-btn flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold transition-all duration-200 cursor-pointer ${isSelected ? 'bg-[#f59e0b] text-black font-extrabold shadow-md shadow-[#f59e0b]/25 scale-105' : 'bg-[#f59e0b]/10 text-[#f59e0b] hover:bg-[#f59e0b]/20 border border-[#f59e0b]/20'}`;
+      } else if (fv === 'nao_listados') {
+        btn.className = `quick-filter-btn flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold transition-all duration-200 cursor-pointer ${isSelected ? 'bg-blue-500 text-black font-extrabold shadow-md shadow-blue-500/25 scale-105' : 'bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border border-blue-500/20'}`;
+      }
+    });
+  }
+
   /**
    * TELA CATALOGO / MINIATURAS
    */
@@ -4148,7 +4168,6 @@ class ThumbSyncApp {
 
     // Estrutura Base (Skeleton) do Catálogo - renderizada apenas se necessário para evitar perda de foco no Input
     let resultsArea = container.querySelector('#catalog-results-area');
-
     if (!resultsArea) {
       const uniqueProviders = Array.from(new Set(this.state.catalogItems.map(i => i.providerName))).filter(Boolean).sort((a, b) => a.localeCompare(b));
 
@@ -4228,6 +4247,8 @@ class ThumbSyncApp {
       `;
       resultsArea = container.querySelector('#catalog-results-area');
     }
+
+    this.updateQuickFilterButtonsUI();
 
     // Renderização Dinâmica apenas da Grade de Itens
     if (this.state.isLoading && items.length === 0) {
@@ -4436,14 +4457,14 @@ class ThumbSyncApp {
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-2 border-b border-white/[0.05]">
           <div>
             <div class="flex items-center gap-2">
-              <button id="btn-back-to-mural" class="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 transition-colors cursor-pointer mr-1" title="Voltar ao Mural">
+              <button id="btn-back-to-mural" class="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 transition-colors cursor-pointer mr-1" title="Voltar às Demandas">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                 </svg>
               </button>
               <h1 class="text-2xl font-black text-white tracking-tight">Histórico de Concluídos</h1>
             </div>
-            <p class="text-zinc-500 text-xs mt-1">Jogos que foram marcados com miniatura (.webp) e removidos do Mural de Demandas, organizados por dia de adição.</p>
+            <p class="text-zinc-500 text-xs mt-1">Jogos que foram marcados com miniatura (.webp) e removidos das Demandas, organizados por dia de adição.</p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             ${this.isAdmin() ? `
@@ -4494,7 +4515,7 @@ class ThumbSyncApp {
             </div>
             <h3 class="text-sm font-bold text-white">Nenhum jogo no histórico ainda</h3>
             <p class="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
-              Quando um jogo no Mural tiver sua miniatura (.webp) pronta e for removido (ou ao clicar em "Limpar Feitos"), ele aparecerá aqui automaticamente.
+              Quando um jogo em Demandas tiver sua miniatura (.webp) pronta e for removido (ou ao clicar em "Limpar Feitos"), ele aparecerá aqui automaticamente.
             </p>
           </div>
         ` : `
@@ -4787,7 +4808,7 @@ class ThumbSyncApp {
         <div class="flex flex-col gap-4 pb-2 border-b border-white/[0.05]">
           <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
-              <h1 class="text-2xl font-black text-white tracking-tight">Mural de Jogos</h1>
+              <h1 class="text-2xl font-black text-white tracking-tight">Demandas</h1>
               <p class="text-zinc-500 text-xs mt-0.5">Gerencie os jogos, adicione novos provedores e controle seu catálogo visualmente.</p>
             </div>
 
@@ -5729,16 +5750,21 @@ class ThumbSyncApp {
 
       const quickFilters = document.querySelectorAll('.quick-filter-btn');
       quickFilters.forEach(btn => {
+        if (btn.dataset.bound) return;
+        btn.dataset.bound = "true";
         btn.addEventListener('click', (e) => {
           this.state.filterStatus = e.currentTarget.getAttribute('data-quick-filter');
           this.state.catalogPage = 1;
           this.saveStateToStorage();
+          this.updateQuickFilterButtonsUI();
           this.renderActiveTab();
         });
       });
 
       const cardElements = document.querySelectorAll('[data-catalog-key]');
       cardElements.forEach(card => {
+        if (card.dataset.bound) return;
+        card.dataset.bound = "true";
         card.addEventListener('click', (e) => {
           if (e.target.closest('.dropzone-indicator')) return; // ignore dropzone zone clicks
           const key = e.currentTarget.getAttribute('data-catalog-key');
@@ -5904,7 +5930,8 @@ class ThumbSyncApp {
     // EVENTS DE LISTA.TXT
     if (this.state.activeTab === 'list_manager') {
       const btnSubtabMural = document.getElementById('subtab-btn-mural');
-      if (btnSubtabMural) {
+      if (btnSubtabMural && !btnSubtabMural.dataset.bound) {
+        btnSubtabMural.dataset.bound = "true";
         btnSubtabMural.addEventListener('click', () => {
           this.state.muralSubTab = 'mural';
           this.renderActiveTab();
@@ -5912,7 +5939,8 @@ class ThumbSyncApp {
       }
 
       const btnSubtabHistory = document.getElementById('subtab-btn-history');
-      if (btnSubtabHistory) {
+      if (btnSubtabHistory && !btnSubtabHistory.dataset.bound) {
+        btnSubtabHistory.dataset.bound = "true";
         btnSubtabHistory.addEventListener('click', () => {
           this.state.muralSubTab = 'history';
           this.renderActiveTab();
