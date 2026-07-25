@@ -370,6 +370,10 @@ class ThumbSyncApp {
     };
 
     this.imageCache = new Map(); // fileId -> objectURL
+    this.pendingDownloads = new Map(); // fileId -> Promise<objectURL>
+    this.imageQueue = [];
+    this.activeDownloadCount = 0;
+    this.maxConcurrentDownloads = 6;
     this.observers = [];
 
     this.addLog("Inicializando módulo ThumbSync...");
@@ -1342,6 +1346,9 @@ class ThumbSyncApp {
 
     this.imageCache.forEach(url => URL.revokeObjectURL(url));
     this.imageCache.clear();
+    this.pendingDownloads.clear();
+    this.imageQueue = [];
+    this.activeDownloadCount = 0;
 
     this.syncLocalCatalog();
     this.render();
@@ -2184,24 +2191,86 @@ class ThumbSyncApp {
   }
 
   /**
-   * Carrega visualmente a imagem webp do jogo.
+   * Carrega visualmente a imagem webp do jogo sob demanda (lazy loading).
    * Se offline (Mock), tenta puxar o arquivo real no diretório `/mock_data/source/...` com fallback p/ SVG processual.
+   * Utiliza fila com concorrência controlada (max 6) e desduplicação de requisições.
    */
   async loadThumbnailSrc(item, imgEl) {
+    if (!item || !item.driveFileId) return;
+
+    // 1. Já está em cache (carregamento instantâneo)
     if (this.imageCache.has(item.driveFileId)) {
-      imgEl.src = this.imageCache.get(item.driveFileId);
-      imgEl.classList.remove('opacity-0');
+      if (imgEl && imgEl.isConnected) {
+        imgEl.src = this.imageCache.get(item.driveFileId);
+        imgEl.classList.remove('opacity-0');
+      }
       return;
     }
 
+    // 2. Já possui requisição de download em andamento (reaproveita a mesma Promise)
+    if (this.pendingDownloads.has(item.driveFileId)) {
+      try {
+        const url = await this.pendingDownloads.get(item.driveFileId);
+        if (imgEl && imgEl.isConnected) {
+          imgEl.src = url;
+          imgEl.classList.remove('opacity-0');
+        }
+      } catch (e) {
+        if (imgEl && imgEl.isConnected) {
+          imgEl.src = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiBmaWxsPSIjMzMzIi8+PC9zdmc+';
+        }
+      }
+      return;
+    }
+
+    // 3. Adicionar à fila concorrente de download
+    const downloadPromise = this.enqueueThumbnailDownload(item.driveFileId);
+    this.pendingDownloads.set(item.driveFileId, downloadPromise);
+
     try {
-      const blob = await driveClient.downloadBinaryFile(item.driveFileId);
-      const url = URL.createObjectURL(blob);
-      this.imageCache.set(item.driveFileId, url);
-      imgEl.src = url;
-      imgEl.classList.remove('opacity-0');
+      const url = await downloadPromise;
+      if (imgEl && imgEl.isConnected) {
+        imgEl.src = url;
+        imgEl.classList.remove('opacity-0');
+      }
     } catch (e) {
-      imgEl.src = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiBmaWxsPSIjMzMzIi8+PC9zdmc+';
+      if (imgEl && imgEl.isConnected) {
+        imgEl.src = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiBmaWxsPSIjMzMzIi8+PC9zdmc+';
+      }
+    } finally {
+      this.pendingDownloads.delete(item.driveFileId);
+    }
+  }
+
+  enqueueThumbnailDownload(driveFileId) {
+    return new Promise((resolve, reject) => {
+      this.imageQueue.push({ driveFileId, resolve, reject });
+      this.processImageDownloadQueue();
+    });
+  }
+
+  async processImageDownloadQueue() {
+    if (this.activeDownloadCount >= this.maxConcurrentDownloads || this.imageQueue.length === 0) {
+      return;
+    }
+
+    const { driveFileId, resolve, reject } = this.imageQueue.shift();
+    this.activeDownloadCount++;
+
+    try {
+      if (this.imageCache.has(driveFileId)) {
+        resolve(this.imageCache.get(driveFileId));
+      } else {
+        const blob = await driveClient.downloadBinaryFile(driveFileId);
+        const url = URL.createObjectURL(blob);
+        this.imageCache.set(driveFileId, url);
+        resolve(url);
+      }
+    } catch (err) {
+      reject(err);
+    } finally {
+      this.activeDownloadCount--;
+      this.processImageDownloadQueue();
     }
   }
 
@@ -4138,6 +4207,8 @@ class ThumbSyncApp {
                 ${hasWebp ? `
                   <img id="thumb-${item.id}" 
                        data-catalog-key="${item.id}" 
+                       loading="lazy" 
+                       decoding="async" 
                        src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" 
                        alt="${item.displayName}" 
                        class="w-full h-full object-cover opacity-0 transition-opacity duration-500">
@@ -5616,7 +5687,7 @@ class ThumbSyncApp {
         });
       });
 
-      // 1. Observer para Lazy Loading de imagens
+      // 1. Observer para Lazy Loading de imagens conforme rolagem da página
       const imgObserver = new IntersectionObserver((entries) => {
         entries.forEach(entry => {
           if (entry.isIntersecting) {
@@ -5629,7 +5700,7 @@ class ThumbSyncApp {
             imgObserver.unobserve(img);
           }
         });
-      }, { rootMargin: '100px' });
+      }, { rootMargin: '250px 0px' });
 
       document.querySelectorAll('img[data-catalog-key]').forEach(img => imgObserver.observe(img));
       this.observers.push(imgObserver);
